@@ -16,6 +16,12 @@ Copyright (c) 2025 CHFDev - Christian Franke
 - Die importierte Original-PDF wird mitgespeichert (Kopie oder Verschieben, wählbar),
   die XML liegt zusätzlich neben der PDF im Archiv.
 - CSV-Index (`index.csv`) im Archiv mit allen Metadaten.
+- Paralleler Zugriff: Mehrere Arbeitsplätze können denselben Archivordner
+  (auch als Netzwerkfreigabe) gleichzeitig verwenden - Dateisperren schützen
+  Index-CSV und Dateinamenvergabe.
+- Automatische Update-Prüfung gegen GitHub-Releases (Beim Start und über
+  **Über → Nach Updates suchen**); gefundene Versionen werden im Hauptfenster
+  angezeigt und verlinken auf die Downloadseite.
 - Moderne dunkle Oberfläche mit sortierbarer Tabelle (Klick auf Spaltenkopf:
   Datum, Rechnungssteller, Betrag, etc.), Statistikkacheln und Fortschrittsanzeige.
 - Doppelklick auf eine Tabellenzeile öffnet die archivierte PDF.
@@ -52,7 +58,7 @@ Benötigt: Python 3.11+ mit `pip install pikepdf pillow`
 
 ## Installation (Setup)
 
-Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.0.0.exe`.
+Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.1.0.exe`.
 Es bietet: Sprachwahl (Deutsch/Englisch), Lizenzanzeige (MIT),
 Startmenü-Verknüpfung, optionalen Desktop-Icon, Deinstallation über die
 Systemsteuerung. Archivierte Rechnungen unter `%APPDATA%\DocuFeRD`

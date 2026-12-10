@@ -11,12 +11,14 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
 from docuferd import APP_NAME, __version__
 from docuferd.core import (ImportResult, collect_pdfs, import_many, read_index)
+from docuferd.update import RELEASES_PAGE_URL, UpdateInfo, check_for_update
 
 # Zwei Farbpaletten: dunkel (Standard) und hell
 DARK = {
@@ -195,6 +197,7 @@ class DocuFeRDApp(tk.Tk):
         self.P = LIGHT if self._theme_name == "hell" else DARK
         self.results: list[ImportResult] = []
         self._busy = False
+        self._update_info: UpdateInfo | None = None
 
         icon = self._find_icon()
         if icon:
@@ -204,6 +207,8 @@ class DocuFeRDApp(tk.Tk):
                 pass
 
         self._apply_theme(rebuild=True)
+        # Update-Prüfung nach dem Start im Hintergrund anstoßen
+        self.after(1500, self._check_update_silent)
 
     # ------------------------------------------------------------------
     # Theme
@@ -219,6 +224,7 @@ class DocuFeRDApp(tk.Tk):
             self._build_layout()
             self.table.refresh()
             self._update_stats()
+            self._refresh_update_button()
 
     def toggle_theme(self):
         self.P = LIGHT if self.P["name"] == "dunkel" else DARK
@@ -289,6 +295,10 @@ class DocuFeRDApp(tk.Tk):
                                     style="Ghost.TButton",
                                     command=self.clear_list)
         self.btn_clear.pack(side="left", padx=(8, 0))
+        self.btn_update = ttk.Button(right, text="Update", style="Ghost.TButton",
+                                     command=self.open_update_page,
+                                     state="disabled")
+        self.btn_update.pack(side="left", padx=(8, 0))
         self.btn_help = ttk.Button(right, text="Hilfe",
                                    style="Ghost.TButton",
                                    command=self.show_help)
@@ -462,6 +472,25 @@ class DocuFeRDApp(tk.Tk):
             ttk.Label(frame, text=head, style="Head.TLabel").pack(anchor="w")
             ttk.Label(frame, text=text, style="Sub.TLabel", wraplength=500,
                       justify="left").pack(anchor="w", pady=(0, 8))
+
+        update_row = ttk.Frame(frame, style="Panel.TFrame")
+        update_row.pack(fill="x", pady=(4, 0))
+        result_lbl = ttk.Label(update_row, text="", style="Sub.TLabel",
+                               wraplength=360, justify="left")
+        result_lbl.pack(side="left", fill="x", expand=True)
+
+        def search_updates():
+            btn_update_search.config(state="disabled")
+            result_lbl.config(text="Suche nach Updates ...")
+            self.check_update_manual(
+                on_done=lambda msg: (result_lbl.config(text=msg),
+                                     btn_update_search.config(state="normal")))
+
+        btn_update_search = ttk.Button(update_row, text="Nach Updates suchen",
+                                       style="Ghost.TButton",
+                                       command=search_updates)
+        btn_update_search.pack(side="right", padx=(12, 0))
+
         self._center_dialog(dlg, 560)
 
     @staticmethod
@@ -573,6 +602,65 @@ class DocuFeRDApp(tk.Tk):
         self.stat_cards["fail"].config(text=str(fail))
         self.stat_cards["sum"].config(text=f"{total:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
         self.stat_cards["n"].config(text=str(len(self.results)))
+
+    def _check_update_silent(self):
+        """Hintergrund-Update-Prüfung beim Start (stumm, außer bei Treffer)."""
+        def worker():
+            info = check_for_update()
+            if info is not None:
+                self.after(0, lambda: self._update_found(info, quiet=True))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def check_update_manual(self, on_done: Callable[[str], None] | None = None):
+        """Manuelle Update-Prüfung (z. B. aus dem Über-Dialog)."""
+        def worker():
+            info = check_for_update()
+            if info is not None:
+                self.after(0, lambda: self._update_found(info, quiet=True))
+                msg = (f"Neue Version {info.latest_version} verfügbar.\n"
+                       "Die Downloadseite wird geöffnet.")
+                self.after(0, lambda: self.open_update_page())
+            else:
+                msg = (f"Sie verwenden die aktuelle Version ({__version__}) "
+                       "oder das Update konnte nicht geprüft werden.")
+            if on_done is not None:
+                self.after(0, lambda: on_done(msg))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_found(self, info: UpdateInfo, quiet: bool = False):
+        """Zeigt einen gefundenen Update-Hinweis an."""
+        self._update_info = info
+        self._refresh_update_button()
+        self.status.config(
+            text=f"Neue Version {info.latest_version} verfügbar - "
+                 "über den Button 'Update' herunterladen.")
+        if not quiet:
+            messagebox.showinfo(
+                APP_NAME,
+                f"Neue Version {info.latest_version} verfügbar "
+                f"(installiert: {info.current_version}).\n\n"
+                "Über den Button 'Update' gelangen Sie zur Downloadseite.",
+            )
+
+    def _refresh_update_button(self):
+        """Aktualisiert den Update-Button nach einem Theme-/Layout-Neuaufbau."""
+        btn = getattr(self, "btn_update", None)
+        if btn is None:
+            return
+        if self._update_info is not None:
+            btn.config(
+                text=f"Update {self._update_info.latest_version}",
+                state="normal",
+            )
+        else:
+            btn.config(text="Update", state="disabled")
+
+    def open_update_page(self):
+        """Öffnet die Release-Seite im Standardbrowser."""
+        url = self._update_info.download_url if self._update_info else RELEASES_PAGE_URL
+        webbrowser.open(url)
 
     def clear_list(self):
         self.results.clear()
