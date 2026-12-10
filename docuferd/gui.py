@@ -183,6 +183,150 @@ class SortableTable(ttk.Frame):
             self.on_open(results[idx].archived_to or results[idx].pdf)
 
 
+class ArchiveOverview(tk.Toplevel):
+    """Übersicht aller importierten E-Rechnungen aus der Archiv-Indexdatei.
+
+    Zeigt die Zeilen der index.csv an; Doppelklick (oder Enter) öffnet die
+    archivierte PDF, bei Fehlen die Originaldatei.
+    """
+
+    COLUMNS = (
+        ("Datum", 100, "w"),
+        ("Rechnungssteller", 220, "w"),
+        ("Rechnungsnummer", 130, "w"),
+        ("Betrag", 100, "e"),
+        ("Waehrung", 70, "center"),
+        ("Profil", 130, "w"),
+        ("Leistungszeitraum", 150, "w"),
+        ("Archivdatei", 320, "w"),
+    )
+
+    def __init__(self, app: "DocuFeRDApp", rows: list[dict],
+                 on_open: Callable[[Path], None]):
+        P = app.P
+        super().__init__(app)
+        self.title(f"{APP_NAME} - Übersicht aller importierten E-Rechnungen")
+        self.configure(bg=P["bg"])
+        self.transient(app)
+        self.geometry("1240x640")
+        self.minsize(900, 400)
+
+        self.rows = rows
+        self.filtered = list(rows)
+        self.on_open = on_open
+        self.sort_col: str | None = None
+        self.sort_reverse = False
+
+        head = ttk.Frame(self)
+        head.pack(fill="x", padx=16, pady=(14, 6))
+        ttk.Label(head, text="Importierte E-Rechnungen",
+                  style="Title.TLabel").pack(side="left")
+        self.count_lbl = ttk.Label(head, text="", style="Sub.TLabel")
+        self.count_lbl.pack(side="left", padx=(14, 0))
+
+        search_row = ttk.Frame(self)
+        search_row.pack(fill="x", padx=16, pady=(0, 8))
+        ttk.Label(search_row, text="Suchen:", style="Sub.TLabel").pack(side="left")
+        self.var_search = tk.StringVar()
+        self.var_search.trace_add("write", lambda *_: self._apply_filter())
+        ttk.Entry(search_row, textvariable=self.var_search,
+                  width=40).pack(side="left", padx=(8, 0))
+
+        wrap = ttk.Frame(self, style="Panel.TFrame", padding=1)
+        wrap.pack(fill="both", expand=True, padx=16)
+        cols = [c[0] for c in self.COLUMNS]
+        self.tree = ttk.Treeview(wrap, columns=cols, show="headings",
+                                 style="Docu.Treeview", selectmode="browse")
+        for name, width, anchor in self.COLUMNS:
+            self.tree.heading(name, text=name,
+                              command=lambda n=name: self.sort_by(n))
+            self.tree.column(name, width=width, anchor=anchor, stretch=True)
+        vsb = ttk.Scrollbar(wrap, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vsb.set)
+        self.tree.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+        vsb.pack(side="right", fill="y", pady=8)
+
+        bottom = ttk.Frame(self)
+        bottom.pack(fill="x", padx=16, pady=(6, 14))
+        ttk.Label(bottom, text="Doppelklick auf eine Zeile öffnet die "
+                               "archivierte PDF.", style="Sub.TLabel"
+                  ).pack(side="left")
+        ttk.Button(bottom, text="Schließen", style="Primary.TButton",
+                   command=self.destroy).pack(side="right")
+
+        self.tree.tag_configure("odd", background=P["row_alt"])
+        self.tree.tag_configure("even", background=P["row"])
+        self.tree.bind("<Double-1>", self._open_selected)
+        self.tree.bind("<Return>", self._open_selected)
+        self.bind("<Escape>", lambda _e: self.destroy())
+
+        self._refresh()
+        self._center()
+
+    def _center(self):
+        self.update_idletasks()
+        w, h = 1240, 640
+        x = self.master.winfo_rootx() + (self.master.winfo_width() - w) // 2
+        y = self.master.winfo_rooty() + (self.master.winfo_height() - h) // 3
+        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+
+    def _apply_filter(self):
+        term = self.var_search.get().strip().lower()
+        if not term:
+            self.filtered = list(self.rows)
+        else:
+            self.filtered = [
+                r for r in self.rows
+                if any(term in str(v).lower() for v in r.values())
+            ]
+        self._refresh()
+
+    def _refresh(self):
+        self.tree.delete(*self.tree.get_children())
+        rows = list(self.filtered)
+        if self.sort_col:
+            rows.sort(key=self._sort_key, reverse=self.sort_reverse)
+        for i, row in enumerate(rows):
+            values = tuple(row.get(name, "") for name, _, _ in self.COLUMNS)
+            self.tree.insert("", "end", values=values,
+                             tags=("even" if i % 2 == 0 else "odd",))
+        self.count_lbl.config(
+            text=f"{len(rows)} von {len(self.rows)} Rechnungen")
+
+    def _sort_key(self, row: dict):
+        col = self.sort_col
+        if col == "Betrag":
+            try:
+                return float(str(row.get(col, "")).replace(",", "."))
+            except ValueError:
+                return 0.0
+        return str(row.get(col, "")).lower()
+
+    def sort_by(self, col: str):
+        if self.sort_col == col:
+            self.sort_reverse = not self.sort_reverse
+        else:
+            self.sort_col = col
+            self.sort_reverse = col in ("Datum", "Betrag")
+        for name, _, _ in self.COLUMNS:
+            arrow = ""
+            if name == self.sort_col:
+                arrow = "  \u25be" if self.sort_reverse else "  \u25b4"
+            self.tree.heading(name, text=name + arrow)
+        self._refresh()
+
+    def _open_selected(self, _event=None):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        idx = self.tree.index(sel[0])
+        rows = list(self.filtered)
+        if self.sort_col:
+            rows.sort(key=self._sort_key, reverse=self.sort_reverse)
+        if 0 <= idx < len(rows):
+            self.on_open(rows[idx])
+
+
 class DocuFeRDApp(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -291,6 +435,10 @@ class DocuFeRDApp(tk.Tk):
                                    style="Ghost.TButton",
                                    command=self.open_archive)
         self.btn_open.pack(side="left")
+        self.btn_overview = ttk.Button(right, text="Übersicht",
+                                       style="Ghost.TButton",
+                                       command=self.show_overview)
+        self.btn_overview.pack(side="left", padx=(8, 0))
         self.btn_clear = ttk.Button(right, text="Liste leeren",
                                     style="Ghost.TButton",
                                     command=self.clear_list)
@@ -679,6 +827,36 @@ class DocuFeRDApp(tk.Tk):
 
     def open_archive(self):
         self._open_path(self.archive_root)
+
+    def show_overview(self):
+        """Zeigt alle importierten E-Rechnungen aus der Archiv-Indexdatei."""
+        try:
+            rows = read_index(self.archive_root)
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"Index konnte nicht gelesen werden:\n{exc}")
+            return
+        if not rows:
+            messagebox.showinfo(
+                APP_NAME,
+                "Noch keine importierten E-Rechnungen im Archiv\n"
+                f"({self.archive_root}).")
+            return
+
+        def open_row(row: dict):
+            candidates = [
+                Path(row["Archivdatei"]) if row.get("Archivdatei") else None,
+                Path(row["Originaldatei"]) if row.get("Originaldatei") else None,
+            ]
+            for path in candidates:
+                if path and path.exists():
+                    self._open_path(path)
+                    return
+            messagebox.showwarning(
+                APP_NAME,
+                "Die Datei wurde weder im Archiv noch am Originalort "
+                "gefunden und wurde evtl. verschoben oder gelöscht.")
+
+        ArchiveOverview(self, rows, open_row)
 
     def open_pdf(self, path: Path):
         if path and Path(path).exists():

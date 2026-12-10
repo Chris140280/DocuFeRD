@@ -25,6 +25,9 @@ Copyright (c) 2025 CHFDev - Christian Franke
 - Moderne dunkle Oberfläche mit sortierbarer Tabelle (Klick auf Spaltenkopf:
   Datum, Rechnungssteller, Betrag, etc.), Statistikkacheln und Fortschrittsanzeige.
 - Doppelklick auf eine Tabellenzeile öffnet die archivierte PDF.
+- **Übersicht** zeigt alle importierten E-Rechnungen aus der Archiv-Indexdatei
+  (sortierbar, mit Textfilter); Doppelklick öffnet die archivierte PDF, bei
+  Fehlen die Originaldatei.
 
 ## Starten
 
@@ -58,7 +61,7 @@ Benötigt: Python 3.11+ mit `pip install pikepdf pillow`
 
 ## Installation (Setup)
 
-Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.1.0.exe`.
+Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.2.0.exe`.
 Es bietet: Sprachwahl (Deutsch/Englisch), Lizenzanzeige (MIT),
 Startmenü-Verknüpfung, optionalen Desktop-Icon, Deinstallation über die
 Systemsteuerung. Archivierte Rechnungen unter `%APPDATA%\DocuFeRD`
