@@ -1,16 +1,28 @@
 @echo off
-rem DocuFeRD.exe und Installationspaket neu bauen
+rem DocuFeRD.exe (portabel) und Installationspaket neu bauen
 rem CHFDev - Christian Franke
+rem
+rem Zwei Builds:
+rem   1. --onefile  -> dist\DocuFeRD.exe           (portable Einzeldatei)
+rem   2. --onedir   -> dist\DocuFeRD\DocuFeRD.exe  (fuer das Setup)
+rem Das Setup nutzt die --onedir-Variante, weil Onefile-EXEs ihre DLLs
+rem beim Start nach %TEMP% entpacken - Virenscanner koennen dort genau
+rem waehrend des Entpackens eingreifen ("Failed to load Python DLL").
+rem Die --onedir-Variante entpackt nichts und ist dagegen unanfaellig.
 cd /d "%~dp0"
 pip install pikepdf pillow pyinstaller
+
 python -m PyInstaller --noconfirm --clean --windowed --onefile --name DocuFeRD --icon assets\docuferd.ico --add-data "assets;assets" main.py
+if errorlevel 1 goto :fehler
+
+python -m PyInstaller --noconfirm --clean --windowed --onedir --name DocuFeRD-Setup --icon assets\docuferd.ico --add-data "assets;assets" main.py
 if errorlevel 1 goto :fehler
 
 set ISCC="%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if exist %ISCC% (
   %ISCC% setup.iss
   echo.
-  echo Fertig: dist\DocuFeRD.exe und installer\DocuFeRD-Setup-1.0.0.exe
+  echo Fertig: dist\DocuFeRD.exe (portabel) und installer\DocuFeRD-Setup-1.2.1.exe
 ) else (
   echo.
   echo Fertig: dist\DocuFeRD.exe

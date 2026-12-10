@@ -61,7 +61,7 @@ Benötigt: Python 3.11+ mit `pip install pikepdf pillow`
 
 ## Installation (Setup)
 
-Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.2.0.exe`.
+Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.2.1.exe`.
 Es bietet: Sprachwahl (Deutsch/Englisch), Lizenzanzeige (MIT),
 Startmenü-Verknüpfung, optionalen Desktop-Icon, Deinstallation über die
 Systemsteuerung. Archivierte Rechnungen unter `%APPDATA%\DocuFeRD`
