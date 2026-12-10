@@ -3,7 +3,7 @@
 ; Lizenz: MIT (siehe LICENSE)
 
 #define MyAppName "DocuFeRD"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.2.2"
 #define MyAppPublisher "CHFDev - Christian Franke"
 #define MyAppExeName "DocuFeRD.exe"
 
@@ -37,8 +37,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; --onedir-Build: kompletter Programmordner ohne Temp-Entpackung (siehe build_exe.bat)
-Source: "dist\DocuFeRD-Setup\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; --onedir-Build: kompletter Programmordner ohne Temp-Entpackung (siehe build_exe.bat);
+; die EXE heisst hier DocuFeRD.exe, wie von Icons/[Run]/Uninstall erwartet
+Source: "dist-setup\DocuFeRD\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "assets\docuferd.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "assets\docuferd_512.png"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion

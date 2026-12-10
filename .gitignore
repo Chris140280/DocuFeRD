@@ -1,5 +1,7 @@
 __pycache__/
 build/
+build-setup/
 dist/
+dist-setup/
 installer/
 *.spec
