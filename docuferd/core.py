@@ -15,7 +15,9 @@ import csv
 import os
 import re
 import shutil
+import time
 import unicodedata
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -23,6 +25,16 @@ from typing import Iterable
 from xml.etree import ElementTree as ET
 
 import pikepdf
+
+try:  # Windows: Byte-Bereichssperren (funktioniert auch auf SMB-Freigaben)
+    import msvcrt
+except ImportError:  # POSIX
+    msvcrt = None
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 # Bekannte Dateinamen eingebetteter E-Rechnungs-XMLs (nach Priorität)
 KNOWN_XML_NAMES = (
@@ -45,6 +57,8 @@ FERD_NS = "urn:ferd:CrossIndustryDocument:invoice:1p0:"
 UBL_NS = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
 
 INDEX_FILENAME = "index.csv"
+LOCK_FILENAME = ".docuferd.lock"
+LOCK_TIMEOUT = 120.0  # Sekunden, wie lange auf die Sperre gewartet wird
 INDEX_COLUMNS = (
     "Importzeitpunkt",
     "Datum",
@@ -410,6 +424,54 @@ def analyze_pdf(pdf_path: Path) -> InvoiceMeta | None:
 # Archivierung
 # --------------------------------------------------------------------------
 
+@contextmanager
+def archive_lock(archive_root: Path, timeout: float = LOCK_TIMEOUT):
+    """Advisory Lock für parallelen Zugriff mehrerer Clients auf ein Archiv.
+
+    Erzeugt eine Lock-Datei (<archive_root>/.docuferd.lock) und sperrt sie
+    exklusiv: unter Windows per msvcrt.locking (wirkt auch über
+    SMB-Netzwerkfreigaben hinweg), unter POSIX per fcntl.flock.
+    Wartet bis zu `timeout` Sekunden, danach TimeoutError.
+    """
+    if msvcrt is None and fcntl is None:
+        yield  # kein Sperrmechanismus verfügbar -> ohne Sperre weiterarbeiten
+        return
+
+    archive_root.mkdir(parents=True, exist_ok=True)
+    lock_path = archive_root / LOCK_FILENAME
+    fh = open(lock_path, "a+")
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                if msvcrt is not None:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"Archivordner '{archive_root}' ist von einem anderen "
+                        f"Client belegt (Wartezeit {timeout:.0f} s überschritten)."
+                    )
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            try:
+                if msvcrt is not None:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+            except OSError:
+                pass  # Sperre wird beim Schließen des Handles ohnehin freigegeben
+    finally:
+        fh.close()
+
+
 def _safe_filename(text: str, fallback: str) -> str:
     text = _clean(text)
     text = re.sub(r"[\\/:*?\"<>|\r\n\t]+", "_", text).strip(" ._")
@@ -486,13 +548,18 @@ def append_index(archive_root: Path, result: ImportResult) -> None:
 
 
 def read_index(archive_root: Path) -> list[dict]:
-    """Liest die Archiv-Indexdatei zurück (leer, wenn nicht vorhanden)."""
+    """Liest die Archiv-Indexdatei zurück (leer, wenn nicht vorhanden).
+
+    Nimmt kurz die Archivsperre, um keinen halben CSV-Eintrag zu lesen,
+    während ein anderer Client gerade importiert.
+    """
     index_path = archive_root / INDEX_FILENAME
     if not index_path.exists():
         return []
-    with index_path.open("r", newline="", encoding="utf-8-sig") as fh:
-        reader = csv.DictReader(fh, delimiter=";")
-        return list(reader)
+    with archive_lock(archive_root):
+        with index_path.open("r", newline="", encoding="utf-8-sig") as fh:
+            reader = csv.DictReader(fh, delimiter=";")
+            return list(reader)
 
 
 def import_pdf(pdf_path: Path, archive_root: Path,
@@ -511,20 +578,23 @@ def import_pdf(pdf_path: Path, archive_root: Path,
         )
 
     try:
-        archived_to, xml_saved_to = archive_invoice(
-            meta, archive_root, keep_xml=keep_xml, move_instead_of_copy=move_instead_of_copy,
-        )
+        # Gesamte Archivierung + Indizierung unter einer Sperre, damit
+        # mehrere Clients parallel in denselben Ordner importieren können
+        # (verhindert Namenskollisionen und kaputte Index-CSV).
+        with archive_lock(archive_root):
+            archived_to, xml_saved_to = archive_invoice(
+                meta, archive_root, keep_xml=keep_xml, move_instead_of_copy=move_instead_of_copy,
+            )
+            result = ImportResult(pdf=pdf_path, ok=True, meta=meta,
+                                  archived_to=archived_to, xml_saved_to=xml_saved_to,
+                                  message="Import erfolgreich.")
+            try:
+                append_index(archive_root, result)
+            except Exception:
+                pass  # Index ist Zusatzinformation, Import bleibt gültig
     except Exception as exc:
         return ImportResult(pdf=pdf_path, ok=False, meta=meta,
                             message=f"Archivierung fehlgeschlagen: {exc}")
-
-    result = ImportResult(pdf=pdf_path, ok=True, meta=meta,
-                          archived_to=archived_to, xml_saved_to=xml_saved_to,
-                          message="Import erfolgreich.")
-    try:
-        append_index(archive_root, result)
-    except Exception:
-        pass  # Index ist Zusatzinformation, Import bleibt gültig
     return result
 
 
