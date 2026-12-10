@@ -107,6 +107,7 @@ class ImportResult:
     archived_to: Path | None = None
     xml_saved_to: Path | None = None
     message: str = ""
+    skipped: bool = False   # True: bereits importiert, wurde übersprungen
 
 
 # --------------------------------------------------------------------------
@@ -547,19 +548,147 @@ def append_index(archive_root: Path, result: ImportResult) -> None:
         writer.writerow(row)
 
 
+def _read_index_rows(archive_root: Path) -> list[dict]:
+    """Liest die Index-CSV ohne eigene Sperre.
+
+    Der Aufrufer muss die Archivsperre halten (oder wissen, dass keine
+    anderen Clients gleichzeitig schreiben).
+    """
+    index_path = archive_root / INDEX_FILENAME
+    if not index_path.exists():
+        return []
+    with index_path.open("r", newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh, delimiter=";")
+        return list(reader)
+
+
 def read_index(archive_root: Path) -> list[dict]:
     """Liest die Archiv-Indexdatei zurück (leer, wenn nicht vorhanden).
 
     Nimmt kurz die Archivsperre, um keinen halben CSV-Eintrag zu lesen,
     während ein anderer Client gerade importiert.
     """
-    index_path = archive_root / INDEX_FILENAME
-    if not index_path.exists():
+    if not (archive_root / INDEX_FILENAME).exists():
         return []
     with archive_lock(archive_root):
-        with index_path.open("r", newline="", encoding="utf-8-sig") as fh:
-            reader = csv.DictReader(fh, delimiter=";")
-            return list(reader)
+        return _read_index_rows(archive_root)
+
+
+# --------------------------------------------------------------------------
+# Duplikate und bereits importierte Rechnungen erkennen
+# --------------------------------------------------------------------------
+
+def duplicate_key_of_row(row: dict) -> tuple:
+    """Schlüssel zur Duplikat-Erkennung aus einer Index-Zeile."""
+    return (
+        (row.get("Datum") or "").strip().lower(),
+        (row.get("Rechnungssteller") or "").strip().lower(),
+        (row.get("Rechnungsnummer") or "").strip().lower(),
+        (row.get("Betrag") or "").strip(),
+    )
+
+
+def duplicate_key_of_meta(meta: InvoiceMeta) -> tuple:
+    """Schlüssel zur Duplikat-Erkennung aus Metadaten einer PDF."""
+    return (
+        (meta.issue_date or "").strip().lower(),
+        (meta.seller or "").strip().lower(),
+        (meta.number or "").strip().lower(),
+        (meta.total or "").strip(),
+    )
+
+
+def _key_is_meaningful(key: tuple) -> bool:
+    """Leere Schlüssel (alles leer) gelten nicht als Duplikat."""
+    return any(field for field in key)
+
+
+def is_already_imported(archive_root: Path, meta: InvoiceMeta) -> bool:
+    """Prüft, ob dieselbe Rechnung bereits im Index steht.
+
+    Wichtig: Der Aufrufer muss die Archivsperre halten. Als bereits
+    importiert gilt ein Eintrag, dessen archivierte PDF noch existiert
+    (oder dessen Archivpfad unbekannt ist).
+    """
+    key = duplicate_key_of_meta(meta)
+    if not _key_is_meaningful(key):
+        return False
+    for row in _read_index_rows(archive_root):
+        if duplicate_key_of_row(row) == key:
+            archived = (row.get("Archivdatei") or "").strip()
+            if not archived or Path(archived).exists():
+                return True
+    return False
+
+
+def find_duplicate_rows(rows: list[dict]) -> set[int]:
+    """Liefert die Indizes aller Zeilen, die Duplikate voneinander sind.
+
+    Duplikat = gleiche Kombination aus Datum, Rechnungssteller,
+    Rechnungsnummer und Betrag. Zeilen ohne aussagekräftige Metadaten
+    (alles leer) werden ignoriert.
+    """
+    counts: dict[tuple, int] = {}
+    for row in rows:
+        key = duplicate_key_of_row(row)
+        if _key_is_meaningful(key):
+            counts[key] = counts.get(key, 0) + 1
+    return {
+        i for i, row in enumerate(rows)
+        if counts.get(duplicate_key_of_row(row), 0) > 1
+    }
+
+
+# --------------------------------------------------------------------------
+# Löschen aus dem Archiv
+# --------------------------------------------------------------------------
+
+def _row_identity(row: dict) -> tuple:
+    """Identifiziert eine Index-Zeile eindeutig über alle Spalten."""
+    return tuple((row.get(col) or "") for col in INDEX_COLUMNS)
+
+
+def delete_index_rows(archive_root: Path, rows_to_delete: list[dict],
+                      delete_files: bool = True) -> tuple[int, list[str]]:
+    """Entfernt Zeilen aus der Index-CSV und löscht die archivierten Dateien.
+
+    Löscht die archivierte PDF samt zugehöriger XML; die Originaldatei am
+    ursprünglichen Ort wird nie angefasst. Nimmt die Archivsperre, damit
+    parallele Clients keinen halben Index lesen.
+    Rückgabe: (Anzahl gelöschter Indexzeilen, Liste nicht löschbarer Dateien).
+    """
+    targets = {_row_identity(row) for row in rows_to_delete}
+    errors: list[str] = []
+
+    with archive_lock(archive_root):
+        all_rows = _read_index_rows(archive_root)
+        keep = [row for row in all_rows if _row_identity(row) not in targets]
+        removed = [row for row in all_rows if _row_identity(row) in targets]
+
+        index_path = archive_root / INDEX_FILENAME
+        tmp_path = index_path.with_suffix(".csv.tmp")
+        with tmp_path.open("w", newline="", encoding="utf-8-sig") as fh:
+            writer = csv.DictWriter(fh, fieldnames=INDEX_COLUMNS, delimiter=";")
+            writer.writeheader()
+            writer.writerows(keep)
+        os.replace(str(tmp_path), str(index_path))
+
+        if delete_files:
+            for row in removed:
+                archived = (row.get("Archivdatei") or "").strip()
+                if not archived:
+                    continue
+                archive_file = Path(archived)
+                try:
+                    if archive_file.exists():
+                        archive_file.unlink()
+                    xml_file = archive_file.with_suffix(".xml")
+                    if xml_file.exists():
+                        xml_file.unlink()
+                except OSError as exc:
+                    errors.append(f"{archive_file}: {exc}")
+
+    return len(removed), errors
 
 
 def import_pdf(pdf_path: Path, archive_root: Path,
@@ -582,6 +711,12 @@ def import_pdf(pdf_path: Path, archive_root: Path,
         # mehrere Clients parallel in denselben Ordner importieren können
         # (verhindert Namenskollisionen und kaputte Index-CSV).
         with archive_lock(archive_root):
+            # Bereits importierte Rechnungen überspringen
+            if is_already_imported(archive_root, meta):
+                return ImportResult(
+                    pdf=pdf_path, ok=True, meta=meta, skipped=True,
+                    message="Bereits importiert - übersprungen.",
+                )
             archived_to, xml_saved_to = archive_invoice(
                 meta, archive_root, keep_xml=keep_xml, move_instead_of_copy=move_instead_of_copy,
             )

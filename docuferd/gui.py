@@ -17,7 +17,8 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Callable
 
 from docuferd import APP_NAME, __version__
-from docuferd.core import (ImportResult, collect_pdfs, import_many, read_index)
+from docuferd.core import (ImportResult, collect_pdfs, delete_index_rows,
+                           find_duplicate_rows, import_many, read_index)
 from docuferd.update import RELEASES_PAGE_URL, UpdateInfo, check_for_update
 
 # Zwei Farbpaletten: dunkel (Standard) und hell
@@ -37,6 +38,7 @@ DARK = {
     "selection_fg": "#ffffff",
     "green": "#3fb950",
     "red": "#f85149",
+    "warn": "#d29922",
 }
 
 LIGHT = {
@@ -55,6 +57,7 @@ LIGHT = {
     "selection_fg": "#ffffff",
     "green": "#1a7f37",
     "red": "#cf222e",
+    "warn": "#9a6700",
 }
 
 COLUMNS = (
@@ -211,11 +214,14 @@ class ArchiveOverview(tk.Toplevel):
         self.geometry("1240x640")
         self.minsize(900, 400)
 
+        self.app = app
+        self.archive_root = app.archive_root
         self.rows = rows
         self.filtered = list(rows)
         self.on_open = on_open
         self.sort_col: str | None = None
         self.sort_reverse = False
+        self.dup_ids: set[int] = set()  # id() der Zeilen-Dicts mit Duplikat
 
         head = ttk.Frame(self)
         head.pack(fill="x", padx=16, pady=(14, 6))
@@ -231,12 +237,17 @@ class ArchiveOverview(tk.Toplevel):
         self.var_search.trace_add("write", lambda *_: self._apply_filter())
         ttk.Entry(search_row, textvariable=self.var_search,
                   width=40).pack(side="left", padx=(8, 0))
+        self.var_only_dups = tk.BooleanVar(value=False)
+        self.var_only_dups.trace_add("write", lambda *_: self._apply_filter())
+        ttk.Checkbutton(search_row, text="Nur Duplikate anzeigen",
+                        variable=self.var_only_dups,
+                        style="Sub.TLabel").pack(side="left", padx=(18, 0))
 
         wrap = ttk.Frame(self, style="Panel.TFrame", padding=1)
         wrap.pack(fill="both", expand=True, padx=16)
         cols = [c[0] for c in self.COLUMNS]
         self.tree = ttk.Treeview(wrap, columns=cols, show="headings",
-                                 style="Docu.Treeview", selectmode="browse")
+                                 style="Docu.Treeview", selectmode="extended")
         for name, width, anchor in self.COLUMNS:
             self.tree.heading(name, text=name,
                               command=lambda n=name: self.sort_by(n))
@@ -248,14 +259,21 @@ class ArchiveOverview(tk.Toplevel):
 
         bottom = ttk.Frame(self)
         bottom.pack(fill="x", padx=16, pady=(6, 14))
-        ttk.Label(bottom, text="Doppelklick auf eine Zeile öffnet die "
-                               "archivierte PDF.", style="Sub.TLabel"
-                  ).pack(side="left")
+        ttk.Label(bottom, text="Mehrfachauswahl mit Strg/Umschalt; "
+                               "Doppelklick öffnet die archivierte PDF.",
+                  style="Sub.TLabel").pack(side="left")
+        ttk.Button(bottom, text="Duplikate suchen", style="Ghost.TButton",
+                   command=self.search_duplicates).pack(side="right")
+        self.btn_delete = ttk.Button(bottom, text="Auswahl löschen",
+                                     style="Ghost.TButton",
+                                     command=self.delete_selected)
+        self.btn_delete.pack(side="right", padx=(0, 8))
         ttk.Button(bottom, text="Schließen", style="Primary.TButton",
-                   command=self.destroy).pack(side="right")
+                   command=self.destroy).pack(side="right", padx=(0, 8))
 
         self.tree.tag_configure("odd", background=P["row_alt"])
         self.tree.tag_configure("even", background=P["row"])
+        self.tree.tag_configure("dup", foreground=P["warn"])
         self.tree.bind("<Double-1>", self._open_selected)
         self.tree.bind("<Return>", self._open_selected)
         self.bind("<Escape>", lambda _e: self.destroy())
@@ -272,26 +290,38 @@ class ArchiveOverview(tk.Toplevel):
 
     def _apply_filter(self):
         term = self.var_search.get().strip().lower()
-        if not term:
-            self.filtered = list(self.rows)
-        else:
-            self.filtered = [
-                r for r in self.rows
+        rows = self.rows
+        if term:
+            rows = [
+                r for r in rows
                 if any(term in str(v).lower() for v in r.values())
             ]
+        if self.var_only_dups.get():
+            rows = [r for r in rows if id(r) in self.dup_ids]
+        self.filtered = list(rows)
         self._refresh()
 
     def _refresh(self):
         self.tree.delete(*self.tree.get_children())
+        rows = self._ordered_rows()
+        for i, row in enumerate(rows):
+            values = tuple(row.get(name, "") for name, _, _ in self.COLUMNS)
+            if id(row) in self.dup_ids:
+                tag = "dup"
+            else:
+                tag = "even" if i % 2 == 0 else "odd"
+            self.tree.insert("", "end", values=values, tags=(tag,))
+        dups = len(self.dup_ids)
+        dup_text = f", {dups} Duplikat(e) markiert" if dups else ""
+        self.count_lbl.config(
+            text=f"{len(rows)} von {len(self.rows)} Rechnungen{dup_text}")
+
+    def _ordered_rows(self) -> list[dict]:
+        """Zeilen in der aktuell angezeigten Reihenfolge (Filter + Sortierung)."""
         rows = list(self.filtered)
         if self.sort_col:
             rows.sort(key=self._sort_key, reverse=self.sort_reverse)
-        for i, row in enumerate(rows):
-            values = tuple(row.get(name, "") for name, _, _ in self.COLUMNS)
-            self.tree.insert("", "end", values=values,
-                             tags=("even" if i % 2 == 0 else "odd",))
-        self.count_lbl.config(
-            text=f"{len(rows)} von {len(self.rows)} Rechnungen")
+        return rows
 
     def _sort_key(self, row: dict):
         col = self.sort_col
@@ -316,15 +346,94 @@ class ArchiveOverview(tk.Toplevel):
         self._refresh()
 
     def _open_selected(self, _event=None):
+        rows = self._ordered_rows()
         sel = self.tree.selection()
         if not sel:
             return
         idx = self.tree.index(sel[0])
-        rows = list(self.filtered)
-        if self.sort_col:
-            rows.sort(key=self._sort_key, reverse=self.sort_reverse)
         if 0 <= idx < len(rows):
             self.on_open(rows[idx])
+
+    def _selected_rows(self) -> list[dict]:
+        """Alle gerade markierten Zeilen in Anzeigereihenfolge."""
+        rows = self._ordered_rows()
+        selected = []
+        for item in self.tree.selection():
+            idx = self.tree.index(item)
+            if 0 <= idx < len(rows):
+                selected.append(rows[idx])
+        return selected
+
+    # ------------------------------------------------------------------
+    def search_duplicates(self):
+        """Markiert alle Zeilen, die dieselbe Rechnung doppelt enthalten."""
+        dup_indices = find_duplicate_rows(self.rows)
+        self.dup_ids = {id(self.rows[i]) for i in dup_indices}
+        if self.var_only_dups.get():
+            self._apply_filter()
+        else:
+            self._refresh()
+        if dup_indices:
+            messagebox.showinfo(
+                APP_NAME,
+                f"{len(dup_indices)} Eintrag(e) sind Duplikate "
+                "(gleiche Kombination aus Datum, Rechnungssteller,\n"
+                "Rechnungsnummer und Betrag) und sind orange markiert.\n"
+                "Über 'Nur Duplikate anzeigen' lassen sie sich allein "
+                "auflisten.")
+        else:
+            messagebox.showinfo(
+                APP_NAME, "Keine Duplikate gefunden.")
+
+    def delete_selected(self):
+        """Löscht die markierten Rechnungen aus Index und Archiv."""
+        if not self.rows:
+            return
+        selected = self._selected_rows()
+        if not selected:
+            messagebox.showinfo(
+                APP_NAME,
+                "Bitte wählen Sie zuerst eine oder mehrere Zeilen aus "
+                "(Mehrfachauswahl mit Strg/Umschalt).")
+            return
+        if not messagebox.askyesno(
+                APP_NAME,
+                f"{len(selected)} Rechnung(en) endgültig löschen?\n\n"
+                "Es werden die Indexeinträge sowie die archivierten PDF- "
+                "und XML-Dateien entfernt.\n"
+                "Die Originaldateien am ursprünglichen Ort bleiben erhalten.\n"
+                "Diese Aktion kann nicht rückgängig gemacht werden."):
+            return
+
+        rows_to_delete = list(selected)
+        self.btn_delete.state(["disabled"])
+
+        def worker():
+            try:
+                deleted, errors = delete_index_rows(
+                    self.archive_root, rows_to_delete)
+            except Exception as exc:
+                deleted, errors = 0, [str(exc)]
+            self.after(0, lambda: self._delete_done(rows_to_delete,
+                                                    deleted, errors))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _delete_done(self, rows_to_delete: list[dict], deleted: int,
+                     errors: list[str]):
+        self.btn_delete.state(["!disabled"])
+        removed_ids = {id(r) for r in rows_to_delete}
+        self.rows = [r for r in self.rows if id(r) not in removed_ids]
+        self.dup_ids = {i for i in self.dup_ids if i not in removed_ids}
+        self._apply_filter()
+        if errors:
+            messagebox.showwarning(
+                APP_NAME,
+                f"{deleted} Eintrag(e) gelöscht, aber einige Dateien konnten "
+                "nicht entfernt werden:\n\n" + "\n".join(errors[:10]))
+        else:
+            messagebox.showinfo(
+                APP_NAME, f"{deleted} Rechnung(en) gelöscht.")
 
 
 class DocuFeRDApp(tk.Tk):
@@ -566,6 +675,15 @@ class DocuFeRDApp(tk.Tk):
              "Rechnungssteller, Betrag usw. zu sortieren. Doppelklick auf eine "
              "Zeile öffnet die archivierte PDF. Der Archivordner enthält zudem "
              "eine CSV-Indexdatei (index.csv) mit allen Metadaten."),
+            ("Übersicht, Duplikate und Löschen",
+             "Über den Button 'Übersicht' sehen Sie alle importierten "
+             "Rechnungen aus der Archiv-Indexdatei. Mit Strg oder Umschalt "
+             "können Sie mehrere Zeilen markieren und über 'Auswahl löschen' "
+             "endgültig entfernen (Indexeintrag und archivierte PDF/XML; "
+             "Originaldateien bleiben erhalten). 'Duplikate suchen' markiert "
+             "doppelte Einträge (gleiche Kombination aus Datum, Steller, "
+             "Nummer und Betrag) orange - über das Kontrollfeld lassen sich "
+             "nur diese anzeigen."),
             ("Design",
              "Über den Button 'Helles Design' / 'Dunkles Design' wechseln Sie "
              "das Erscheinungsbild. Die Auswahl wird gespeichert."),
@@ -729,19 +847,24 @@ class DocuFeRDApp(tk.Tk):
         self.results.extend(results)
         self.table.refresh()
         self._update_stats()
-        ok = sum(1 for r in results if r.ok)
-        fails = len(results) - ok
+        ok = sum(1 for r in results if r.ok and not r.skipped)
+        skipped = sum(1 for r in results if r.skipped)
+        fails = sum(1 for r in results if not r.ok)
         self.progress.config(value=self.progress["maximum"])
-        msg = f"{ok} importiert" + (f", {fails} übersprungen" if fails else "")
+        msg = f"{ok} importiert"
+        if skipped:
+            msg += f", {skipped} bereits vorhanden (übersprungen)"
+        if fails:
+            msg += f", {fails} übersprungen"
         self.status.config(text=msg + "  -  Doppelklick auf eine Zeile öffnet die archivierte PDF.")
         self._set_busy(False)
 
     def _update_stats(self):
-        ok = sum(1 for r in self.results if r.ok)
+        ok = sum(1 for r in self.results if r.ok and not r.skipped)
         fail = sum(1 for r in self.results if not r.ok)
         total = 0.0
         for r in self.results:
-            if r.ok and r.meta:
+            if r.ok and not r.skipped and r.meta:
                 try:
                     total += float(r.meta.total.replace(",", "."))
                 except (ValueError, AttributeError):

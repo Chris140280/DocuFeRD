@@ -24,7 +24,7 @@ set ISCC="%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if exist %ISCC% (
   %ISCC% setup.iss
   echo.
-  echo Fertig: dist\DocuFeRD.exe (portabel) und installer\DocuFeRD-Setup-1.2.2.exe
+  echo Fertig: dist\DocuFeRD.exe (portabel) und installer\DocuFeRD-Setup-1.3.0.exe
 ) else (
   echo.
   echo Fertig: dist\DocuFeRD.exe

@@ -16,6 +16,8 @@ Copyright (c) 2025 CHFDev - Christian Franke
 - Die importierte Original-PDF wird mitgespeichert (Kopie oder Verschieben, wählbar),
   die XML liegt zusätzlich neben der PDF im Archiv.
 - CSV-Index (`index.csv`) im Archiv mit allen Metadaten.
+- Bereits importierte Rechnungen (gleiche Kombination aus Datum, Steller,
+  Nummer und Betrag) werden beim Import automatisch uebersprungen.
 - Paralleler Zugriff: Mehrere Arbeitsplätze können denselben Archivordner
   (auch als Netzwerkfreigabe) gleichzeitig verwenden - Dateisperren schützen
   Index-CSV und Dateinamenvergabe.
@@ -27,7 +29,9 @@ Copyright (c) 2025 CHFDev - Christian Franke
 - Doppelklick auf eine Tabellenzeile öffnet die archivierte PDF.
 - **Übersicht** zeigt alle importierten E-Rechnungen aus der Archiv-Indexdatei
   (sortierbar, mit Textfilter); Doppelklick öffnet die archivierte PDF, bei
-  Fehlen die Originaldatei.
+  Fehlen die Originaldatei. Mehrere Zeilen lassen sich markieren (Strg/
+  Umschalt) und inklusive archivierter PDF/XML löschen; die Duplikatsuche
+  markiert doppelte Einträge und kann nur diese anzeigen.
 
 ## Starten
 

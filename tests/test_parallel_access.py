@@ -55,10 +55,12 @@ CII_2 = """<?xml version="1.0" encoding="UTF-8"?>
 CLIENTS = 8
 
 
-def make_invoice_pdf(path: Path) -> None:
+def make_invoice_pdf(path: Path, amount: str = "1416.10") -> None:
+    xml = CII_2.replace("<ram:GrandTotalAmount>1416.10</ram:GrandTotalAmount>",
+                        f"<ram:GrandTotalAmount>{amount}</ram:GrandTotalAmount>")
     with pikepdf.new() as pdf:
         pdf.add_blank_page(page_size=(595, 842))
-        pdf.attachments["factur-x.xml"] = CII_2.encode("utf-8")
+        pdf.attachments["factur-x.xml"] = xml.encode("utf-8")
         pdf.save(str(path))
 
 
@@ -128,7 +130,10 @@ def main():
     pdfs = []
     for i in range(CLIENTS):
         p = sources / f"client{i}_rechnung.pdf"
-        make_invoice_pdf(p)
+        # Eindeutiger Betrag pro Client: gleicher Dateiname im Archiv
+        # (Kollisionstest bleibt erhalten), aber keine "bereits importiert"-
+        # Ueberspringung, die seit 1.3.0 gleiche Rechnungen erkennt.
+        make_invoice_pdf(p, amount=f"1416.{10 + i:02d}")
         pdfs.append(p)
     assert analyze_pdf(pdfs[0]) is not None, "Test-PDF muss eine E-Rechnung sein"
 
