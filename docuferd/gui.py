@@ -1,0 +1,615 @@
+"""DocuFeRD - Moderne GUI (tkinter/ttk).
+
+SPDX-License-Identifier: MIT
+Copyright (c) 2025 CHFDev - Christian Franke
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import Callable
+
+from docuferd import APP_NAME, __version__
+from docuferd.core import (ImportResult, collect_pdfs, import_many, read_index)
+
+# Zwei Farbpaletten: dunkel (Standard) und hell
+DARK = {
+    "name": "dunkel",
+    "bg": "#0f1420",
+    "panel": "#171e2e",
+    "row_alt": "#1b2338",
+    "row": "#0f1420",
+    "accent": "#2f81f7",
+    "accent_hover": "#4c93ff",
+    "accent_disabled": "#274a80",
+    "accent_disabled_fg": "#9fb6d4",
+    "fg": "#e6edf3",
+    "fg_dim": "#8b96a8",
+    "heading_active": "#222c44",
+    "selection_fg": "#ffffff",
+    "green": "#3fb950",
+    "red": "#f85149",
+}
+
+LIGHT = {
+    "name": "hell",
+    "bg": "#f6f8fa",
+    "panel": "#ffffff",
+    "row_alt": "#eef2f7",
+    "row": "#ffffff",
+    "accent": "#0969da",
+    "accent_hover": "#218bff",
+    "accent_disabled": "#a5c8f0",
+    "accent_disabled_fg": "#eef4fb",
+    "fg": "#1f2328",
+    "fg_dim": "#57606a",
+    "heading_active": "#dde4ec",
+    "selection_fg": "#ffffff",
+    "green": "#1a7f37",
+    "red": "#cf222e",
+}
+
+COLUMNS = (
+    ("Datum", 110, "w"),
+    ("Rechnungssteller", 260, "w"),
+    ("Rechnungsnummer", 150, "w"),
+    ("Betrag", 110, "e"),
+    ("Waehrung", 80, "center"),
+    ("Profil", 150, "w"),
+    ("Leistungszeitraum", 170, "w"),
+    ("Archivdatei", 340, "w"),
+)
+
+
+class SortableTable(ttk.Frame):
+    """Baumtabelle mit klicksortierbaren Spalten."""
+
+    def __init__(self, master, rows_provider: Callable[[], list[ImportResult]],
+                 on_open: Callable[[Path], None], palette: dict):
+        super().__init__(master)
+        self.rows_provider = rows_provider
+        self.on_open = on_open
+        self.P = palette
+        self.sort_col: str | None = None
+        self.sort_reverse = False
+
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure("Docu.Treeview", background=self.P["row"],
+                        fieldbackground=self.P["row"], foreground=self.P["fg"],
+                        rowheight=30, borderwidth=0)
+        style.map("Docu.Treeview",
+                  background=[("selected", self.P["accent"])],
+                  foreground=[("selected", self.P["selection_fg"])])
+        style.configure("Docu.Treeview.Heading", background=self.P["panel"],
+                        foreground=self.P["fg_dim"], borderwidth=0, padding=(8, 8))
+        style.map("Docu.Treeview.Heading",
+                  background=[("active", self.P["heading_active"])],
+                  foreground=[("active", self.P["fg"])])
+
+        cols = [c[0] for c in COLUMNS]
+        self.tree = ttk.Treeview(self, columns=cols, show="headings",
+                                 style="Docu.Treeview", selectmode="browse")
+        for name, width, anchor in COLUMNS:
+            self.tree.heading(name, text=name,
+                              command=lambda n=name: self.sort_by(n))
+            self.tree.column(name, width=width, anchor=anchor, stretch=True)
+
+        vsb = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=vsb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+
+        self.tree.tag_configure("odd", background=self.P["row_alt"])
+        self.tree.tag_configure("even", background=self.P["row"])
+        self.tree.tag_configure("error", foreground=self.P["red"])
+        self.tree.bind("<Double-1>", self._on_double)
+        self.tree.bind("<Return>", self._on_double)
+
+    def refresh(self):
+        self.tree.delete(*self.tree.get_children())
+        results = self.rows_provider()
+        ordered = list(results)
+        if self.sort_col:
+            ordered.sort(key=self._sort_key, reverse=self.sort_reverse)
+        for i, res in enumerate(ordered):
+            m = res.meta
+            values = (
+                m.issue_date if m else "-",
+                m.seller if m else "-",
+                m.number if m else "-",
+                m.total if m else "-",
+                m.currency if m else "-",
+                m.profile if m else "-",
+                m.period if m else "-",
+                str(res.archived_to) if res.archived_to else "-",
+            )
+            tag = "error" if not res.ok else ("even" if i % 2 == 0 else "odd")
+            self.tree.insert("", "end", values=values, tags=(tag,))
+
+    def _sort_key(self, res: ImportResult):
+        m = res.meta
+        col = self.sort_col
+        if col == "Datum":
+            return m.date_key if m else "0"
+        if col == "Betrag":
+            try:
+                return float(m.total.replace(",", ".")) if m and m.total else 0.0
+            except ValueError:
+                return 0.0
+        idx = [c[0] for c in COLUMNS].index(col)
+        values = (
+            m.issue_date if m else "",
+            m.seller if m else "",
+            m.number if m else "",
+            m.total if m else "",
+            m.currency if m else "",
+            m.profile if m else "",
+            m.period if m else "",
+            str(res.archived_to) if res.archived_to else "",
+        )
+        return str(values[idx]).lower()
+
+    def sort_by(self, col: str):
+        if self.sort_col == col:
+            self.sort_reverse = not self.sort_reverse
+        else:
+            self.sort_col = col
+            self.sort_reverse = col in ("Datum", "Betrag")
+        for name, _, _ in COLUMNS:
+            arrow = ""
+            if name == self.sort_col:
+                arrow = "  \u25be" if self.sort_reverse else "  \u25b4"
+            self.tree.heading(name, text=name + arrow)
+        self.refresh()
+
+    def _on_double(self, _event):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        idx = self.tree.index(sel[0])
+        results = self.rows_provider()
+        if self.sort_col:
+            results = sorted(results, key=self._sort_key, reverse=self.sort_reverse)
+        if 0 <= idx < len(results) and results[idx].ok:
+            self.on_open(results[idx].archived_to or results[idx].pdf)
+
+
+class DocuFeRDApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(f"{APP_NAME} v{__version__} - ZUGFeRD / Factur-X / XRechnung")
+        self.geometry("1240x760")
+        self.minsize(980, 600)
+
+        self.archive_root = Path(os.environ.get(
+            "APPDATA", str(Path.home()))) / "DocuFeRD" / "Archiv"
+        self.settings_path = self.archive_root / "einstellungen.txt"
+        self._theme_name, self._archive_text = self._load_settings()
+        self.P = LIGHT if self._theme_name == "hell" else DARK
+        self.results: list[ImportResult] = []
+        self._busy = False
+
+        icon = self._find_icon()
+        if icon:
+            try:
+                self.iconbitmap(str(icon))
+            except Exception:
+                pass
+
+        self._apply_theme(rebuild=True)
+
+    # ------------------------------------------------------------------
+    # Theme
+    def _apply_theme(self, rebuild: bool = False):
+        """Wendet die aktuelle Palette an; rebuild baut die Oberfläche neu."""
+        self.configure(bg=self.P["bg"])
+        self._build_styles()
+        if rebuild:
+            for child in self.winfo_children():
+                if isinstance(child, tk.Toplevel):
+                    continue
+                child.destroy()
+            self._build_layout()
+            self.table.refresh()
+            self._update_stats()
+
+    def toggle_theme(self):
+        self.P = LIGHT if self.P["name"] == "dunkel" else DARK
+        self._theme_name = self.P["name"]
+        self._save_settings()
+        self._apply_theme(rebuild=True)
+
+    def _build_styles(self):
+        P = self.P
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure(".", background=P["bg"], foreground=P["fg"],
+                        font=("Segoe UI", 10))
+        style.configure("TFrame", background=P["bg"])
+        style.configure("Panel.TFrame", background=P["panel"])
+        style.configure("Title.TLabel", background=P["bg"], foreground=P["fg"],
+                        font=("Segoe UI Semibold", 20))
+        style.configure("Sub.TLabel", background=P["bg"], foreground=P["fg_dim"],
+                        font=("Segoe UI", 10))
+        style.configure("Head.TLabel", background=P["panel"], foreground=P["fg_dim"],
+                        font=("Segoe UI Semibold", 10))
+        style.configure("Stat.TLabel", background=P["panel"], foreground=P["fg"],
+                        font=("Segoe UI Semibold", 16))
+        style.configure("Primary.TButton", background=P["accent"],
+                        foreground=P["selection_fg"], borderwidth=0,
+                        focusthickness=0, padding=(18, 10),
+                        font=("Segoe UI Semibold", 10))
+        style.map("Primary.TButton",
+                  background=[("active", P["accent_hover"]),
+                              ("disabled", P["accent_disabled"])],
+                  foreground=[("disabled", P["accent_disabled_fg"])])
+        style.configure("Ghost.TButton", background=P["panel"], foreground=P["fg"],
+                        borderwidth=0, focusthickness=0, padding=(14, 10))
+        style.map("Ghost.TButton", background=[("active", P["heading_active"])])
+        style.configure("Horizontal.TProgressbar", background=P["accent"],
+                        troughcolor=P["panel"], borderwidth=0, thickness=6)
+
+    def _build_layout(self):
+        P = self.P
+        # Kopfzeile
+        header = ttk.Frame(self)
+        header.pack(fill="x", padx=24, pady=(20, 8))
+        left = ttk.Frame(header)
+        left.pack(side="left")
+        ttk.Label(left, text=f"{APP_NAME}", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            left,
+            text="ZUGFeRD / Factur-X / XRechnung aus PDF extrahieren, "
+                 "chronologisch archivieren  -  CHFDev - Christian Franke",
+            style="Sub.TLabel",
+        ).pack(anchor="w", pady=(2, 0))
+
+        right = ttk.Frame(header)
+        right.pack(side="right", anchor="n")
+        self.btn_folder = ttk.Button(right, text="Ordner importieren",
+                                     style="Primary.TButton",
+                                     command=self.import_folder)
+        self.btn_folder.pack(side="left", padx=(0, 8))
+        self.btn_files = ttk.Button(right, text="PDF-Dateien ...",
+                                    style="Ghost.TButton",
+                                    command=self.import_files)
+        self.btn_files.pack(side="left", padx=(0, 8))
+        self.btn_open = ttk.Button(right, text="Archiv öffnen",
+                                   style="Ghost.TButton",
+                                   command=self.open_archive)
+        self.btn_open.pack(side="left")
+        self.btn_clear = ttk.Button(right, text="Liste leeren",
+                                    style="Ghost.TButton",
+                                    command=self.clear_list)
+        self.btn_clear.pack(side="left", padx=(8, 0))
+        self.btn_help = ttk.Button(right, text="Hilfe",
+                                   style="Ghost.TButton",
+                                   command=self.show_help)
+        self.btn_help.pack(side="left", padx=(8, 0))
+        self.btn_about = ttk.Button(right, text="Über",
+                                    style="Ghost.TButton",
+                                    command=self.show_about)
+        self.btn_about.pack(side="left", padx=(8, 0))
+        self.btn_theme = ttk.Button(
+            right,
+            text="Helles Design" if P["name"] == "dunkel" else "Dunkles Design",
+            style="Ghost.TButton",
+            command=self.toggle_theme,
+        )
+        self.btn_theme.pack(side="left", padx=(8, 0))
+
+        # Einstellungsleiste
+        opts = ttk.Frame(self)
+        opts.pack(fill="x", padx=24, pady=(0, 10))
+        self.var_copy = tk.BooleanVar(value=True)
+        self.var_xml = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opts, text="PDF kopieren (sonst verschieben)",
+                        variable=self.var_copy, style="Sub.TLabel").pack(side="left")
+        ttk.Checkbutton(opts, text="XML mit speichern", variable=self.var_xml,
+                        style="Sub.TLabel").pack(side="left", padx=(18, 0))
+        self.lbl_archive = ttk.Label(
+            opts, text=f"Archiv: {self._archive_text}", style="Sub.TLabel")
+        self.lbl_archive.pack(side="right")
+        ttk.Button(opts, text="Zielordner ...", style="Ghost.TButton",
+                   command=self.choose_archive).pack(side="right", padx=(0, 10))
+
+        # Statistik-Kacheln
+        stats = ttk.Frame(self)
+        stats.pack(fill="x", padx=24, pady=(0, 12))
+        self.stat_cards = {}
+        for key, label in (("ok", "Importiert"), ("fail", "Fehler"),
+                           ("sum", "Summe (EUR)"), ("n", "Dateien")):
+            card = ttk.Frame(stats, style="Panel.TFrame", padding=(16, 10))
+            card.pack(side="left", padx=(0, 10))
+            ttk.Label(card, text=label, style="Head.TLabel").pack(anchor="w")
+            value = ttk.Label(card, text="0", style="Stat.TLabel")
+            value.pack(anchor="w")
+            self.stat_cards[key] = value
+
+        # Tabelle
+        table_wrap = ttk.Frame(self, style="Panel.TFrame", padding=1)
+        table_wrap.pack(fill="both", expand=True, padx=24)
+        self.table = SortableTable(table_wrap, lambda: self.results, self.open_pdf,
+                                   self.P)
+        self.table.pack(fill="both", expand=True, padx=8, pady=8)
+
+        # Statusleiste
+        bottom = ttk.Frame(self)
+        bottom.pack(fill="x", padx=24, pady=(10, 14))
+        self.progress = ttk.Progressbar(bottom, mode="determinate", length=240,
+                                        style="Horizontal.TProgressbar")
+        self.progress.pack(side="left")
+        self.status = ttk.Label(bottom, text="Bereit - PDFs mit eingebetteter "
+                                             "E-Rechnungs-XML importieren.",
+                                style="Sub.TLabel")
+        self.status.pack(side="left", padx=14)
+
+    # ------------------------------------------------------------------
+    def _find_icon(self) -> Path | None:
+        candidates = []
+        if getattr(sys, "frozen", False):
+            base = Path(sys.executable).parent
+            candidates += [base / "assets" / "docuferd.ico", base / "docuferd.ico"]
+        else:
+            base = Path(__file__).resolve().parent.parent
+            candidates += [base / "assets" / "docuferd.ico"]
+        for c in candidates:
+            if c.exists():
+                return c
+        return None
+
+    # ------------------------------------------------------------------
+    def _dialog(self, title: str, width: int = 640) -> tuple[tk.Toplevel, ttk.Frame]:
+        P = self.P
+        dlg = tk.Toplevel(self)
+        dlg.title(title)
+        dlg.configure(bg=P["bg"])
+        dlg.transient(self)
+        dlg.grab_set()
+        dlg.resizable(False, False)
+        frame = ttk.Frame(dlg, style="Panel.TFrame", padding=(20, 16))
+        frame.pack(fill="both", expand=True, padx=12, pady=12)
+        dlg.geometry(f"{width}x1")
+        close = ttk.Button(dlg, text="Schließen", style="Primary.TButton",
+                           command=dlg.destroy)
+        close.pack(pady=(0, 12))
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        return dlg, frame
+
+    def show_help(self):
+        P = self.P
+        dlg, frame = self._dialog("DocuFeRD - Hilfe", 720)
+        ttk.Label(frame, text="So funktioniert DocuFeRD",
+                  style="Title.TLabel").pack(anchor="w", pady=(0, 4))
+        sections = [
+            ("E-Rechnungen importieren",
+             "Klicken Sie auf 'Ordner importieren', um alle PDFs eines Ordners "
+             "(inkl. Unterordner) zu prüfen, oder auf 'PDF-Dateien ...' für "
+             "einzelne Dateien. DocuFeRD erkennt ZUGFeRD 1.0, ZUGFeRD 2.x / "
+             "Factur-X und XRechnung (UBL)."),
+            ("Was wird gelesen",
+             "Aus der in der PDF eingebetteten E-Rechnungs-XML werden Datum, "
+             "Rechnungssteller, Rechnungsnummer, Gesamtbetrag, Währung, Profil "
+             "und Leistungszeitraum übernommen."),
+            ("Chronologisches Archiv",
+             "Jede erkannte Rechnung wird unter '<Zielordner>/<Jahr>/<Jahr-Monat>' "
+             "als '<Datum>_<Rechnungssteller>_<Rechnungsnummer>.pdf' gespeichert. "
+             "Die Original-PDF wird mitgespeichert (Kopie oder Verschieben, "
+             "einstellbar), zusätzlich liegt die XML neben der PDF."),
+            ("Sortieren und Finden",
+             "Klicken Sie auf einen Spaltenkopf der Tabelle, um nach Datum, "
+             "Rechnungssteller, Betrag usw. zu sortieren. Doppelklick auf eine "
+             "Zeile öffnet die archivierte PDF. Der Archivordner enthält zudem "
+             "eine CSV-Indexdatei (index.csv) mit allen Metadaten."),
+            ("Design",
+             "Über den Button 'Helles Design' / 'Dunkles Design' wechseln Sie "
+             "das Erscheinungsbild. Die Auswahl wird gespeichert."),
+            ("Einstellungen",
+             "Über 'Zielordner ...' wählen Sie, wohin archiviert wird "
+             "(Standard: %APPDATA%\\DocuFeRD\\Archiv). Die Auswahl wird "
+             "gespeichert. PDFs ohne E-Rechnung werden übersprungen und in der "
+             "Tabelle rot markiert - an den Dateien wird nichts geändert."),
+        ]
+        for head, text in sections:
+            ttk.Label(frame, text=head, style="Head.TLabel").pack(anchor="w",
+                                                                  pady=(12, 2))
+            msg = ttk.Label(frame, text=text, style="Sub.TLabel", wraplength=660,
+                            justify="left")
+            msg.pack(anchor="w")
+        self._center_dialog(dlg, 720)
+
+    def show_about(self):
+        P = self.P
+        dlg, frame = self._dialog(f"Über {APP_NAME}", 560)
+        icon = self._find_icon()
+        if icon:
+            try:
+                png = icon.with_name("docuferd_512.png")
+                src = png if png.exists() else icon
+                img = tk.PhotoImage(file=str(src))
+                if not png.exists():
+                    img = img.subsample(8, 8)
+                label = ttk.Label(frame, image=img, style="Panel.TLabel",
+                                  background=P["panel"])
+                label.image = img
+                label.pack(pady=(0, 10))
+            except Exception:
+                pass
+        ttk.Label(frame, text=f"{APP_NAME}  Version {__version__}",
+                  style="Title.TLabel").pack(anchor="w")
+        ttk.Label(frame, text="ZUGFeRD / Factur-X / XRechnung aus PDF "
+                              "extrahieren und chronologisch archivieren.",
+                  style="Sub.TLabel", wraplength=500,
+                  justify="left").pack(anchor="w", pady=(4, 12))
+        lines = [
+            ("Entwickler", "CHFDev - Christian Franke"),
+            ("Lizenz", "MIT License (siehe LICENSE) - freie Nutzung, "
+                       "Veränderung und Weitergabe mit Urhebervermerk"),
+            ("Urheberrecht", "Copyright (c) 2025 CHFDev - Christian Franke"),
+            ("Bibliotheken", "pikepdf (MPL-2.0), Pillow (MIT-CMU), "
+                             "Python/tkinter (PSF)"),
+            ("Gewährleistung", "Die Software wird 'AS IS' ohne Gewährleistung "
+                               "bereitgestellt."),
+        ]
+        for head, text in lines:
+            ttk.Label(frame, text=head, style="Head.TLabel").pack(anchor="w")
+            ttk.Label(frame, text=text, style="Sub.TLabel", wraplength=500,
+                      justify="left").pack(anchor="w", pady=(0, 8))
+        self._center_dialog(dlg, 560)
+
+    @staticmethod
+    def _center_dialog(dlg: tk.Toplevel, width: int):
+        dlg.update_idletasks()
+        dlg.geometry(f"{width}x{dlg.winfo_reqheight()}")
+        x = dlg.master.winfo_rootx() + (dlg.master.winfo_width() - width) // 2
+        y = dlg.master.winfo_rooty() + (dlg.master.winfo_height()
+                                        - dlg.winfo_reqheight()) // 2
+        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+
+    # ------------------------------------------------------------------
+    def _load_settings(self) -> tuple[str, Path]:
+        """Liest Einstellungen; Rückgabe (Theme, Archivpfad)."""
+        theme, archive = "dunkel", None
+        try:
+            if self.settings_path.exists():
+                lines = [l.strip() for l in
+                         self.settings_path.read_text(encoding="utf-8").splitlines()
+                         if l.strip()]
+                if lines:
+                    archive = lines[0]
+                if len(lines) > 1 and lines[1] in ("dunkel", "hell"):
+                    theme = lines[1]
+        except Exception:
+            pass
+        if archive:
+            self.archive_root = Path(archive)
+        return theme, self.archive_root
+
+    def _save_settings(self):
+        try:
+            self.archive_root.mkdir(parents=True, exist_ok=True)
+            self.settings_path.write_text(
+                f"{self.archive_root}\n{self.P['name']}", encoding="utf-8")
+        except Exception:
+            pass
+
+    def _set_busy(self, busy: bool):
+        self._busy = busy
+        for btn in (self.btn_folder, self.btn_files):
+            btn.state(["disabled" if busy else "!disabled"])
+
+    def import_files(self):
+        if self._busy:
+            return
+        paths = filedialog.askopenfilenames(
+            title="ZUGFeRD-PDFs auswählen",
+            filetypes=[("PDF-Dateien", "*.pdf"), ("Alle Dateien", "*.*")],
+        )
+        if paths:
+            self._run_import([Path(p) for p in paths])
+
+    def import_folder(self):
+        if self._busy:
+            return
+        folder = filedialog.askdirectory(title="Ordner mit ZUGFeRD-PDFs wählen")
+        if not folder:
+            return
+        files = collect_pdfs(Path(folder), recursive=True)
+        if not files:
+            messagebox.showinfo(APP_NAME, "Keine PDF-Dateien im gewählten Ordner gefunden.")
+            return
+        self._run_import(files)
+
+    def _run_import(self, files: list[Path]):
+        self._set_busy(True)
+        self.progress.config(maximum=len(files), value=0)
+        self.status.config(text=f"Importiere {len(files)} Datei(en) ...")
+
+        def worker():
+            done = 0
+
+            def progress_cb(_res):
+                nonlocal done
+                done += 1
+                self.progress.config(value=done)
+
+            results = import_many(files, self.archive_root,
+                                  keep_xml=self.var_xml.get(),
+                                  move_instead_of_copy=not self.var_copy.get(),
+                                  progress_callback=progress_cb)
+            self.after(0, lambda: self._import_done(results))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _import_done(self, results: list[ImportResult]):
+        self.results.extend(results)
+        self.table.refresh()
+        self._update_stats()
+        ok = sum(1 for r in results if r.ok)
+        fails = len(results) - ok
+        self.progress.config(value=self.progress["maximum"])
+        msg = f"{ok} importiert" + (f", {fails} übersprungen" if fails else "")
+        self.status.config(text=msg + "  -  Doppelklick auf eine Zeile öffnet die archivierte PDF.")
+        self._set_busy(False)
+
+    def _update_stats(self):
+        ok = sum(1 for r in self.results if r.ok)
+        fail = sum(1 for r in self.results if not r.ok)
+        total = 0.0
+        for r in self.results:
+            if r.ok and r.meta:
+                try:
+                    total += float(r.meta.total.replace(",", "."))
+                except (ValueError, AttributeError):
+                    pass
+        self.stat_cards["ok"].config(text=str(ok))
+        self.stat_cards["fail"].config(text=str(fail))
+        self.stat_cards["sum"].config(text=f"{total:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
+        self.stat_cards["n"].config(text=str(len(self.results)))
+
+    def clear_list(self):
+        self.results.clear()
+        self.table.refresh()
+        self._update_stats()
+        self.status.config(text="Liste geleert.")
+        self.progress.config(value=0)
+
+    def choose_archive(self):
+        folder = filedialog.askdirectory(title="Archiv-Zielordner wählen",
+                                         initialdir=str(self.archive_root))
+        if folder:
+            self.archive_root = Path(folder)
+            self._save_settings()
+            self.lbl_archive.config(text=f"Archiv: {self.archive_root}")
+
+    def open_archive(self):
+        self._open_path(self.archive_root)
+
+    def open_pdf(self, path: Path):
+        if path and Path(path).exists():
+            self._open_path(path)
+
+    @staticmethod
+    def _open_path(path: Path):
+        try:
+            os.startfile(str(path))  # Windows
+        except AttributeError:
+            subprocess.Popen(["xdg-open", str(path)])
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"Konnte '{path}' nicht öffnen:\n{exc}")
+
+
+def run():
+    app = DocuFeRDApp()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    run()
