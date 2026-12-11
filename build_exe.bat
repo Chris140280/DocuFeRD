@@ -28,7 +28,8 @@ goto :pyinstaller
     set "KOSIT_DATA="
     goto :pyinstaller
   )
-set "KOSIT_DATA=--add-data vendor\kosit\validator.jar;validator --add-data vendor\kosit\rules;validator\rules --add-data vendor\kosit\jre;validator\jre --add-data vendor\mustang\mustang-cli.jar;validator"
+rem Absolute Pfade noetig: PyInstaller loest --add-data relativ zum --specpath auf
+set "KOSIT_DATA=--add-data %~dp0vendor\kosit\validator.jar;validator --add-data %~dp0vendor\kosit\rules;validator\rules --add-data %~dp0vendor\kosit\jre;validator\jre --add-data %~dp0vendor\mustang\mustang-cli.jar;validator"
 
 :pyinstaller
 python -m PyInstaller --noconfirm --clean --windowed --onefile --name DocuFeRD --icon assets\docuferd.ico --add-data "assets;assets" %KOSIT_DATA% main.py
@@ -41,7 +42,7 @@ set ISCC="%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if exist %ISCC% (
   %ISCC% setup.iss
   echo.
-  echo Fertig: dist\DocuFeRD.exe (portabel) und installer\DocuFeRD-Setup-1.4.0.exe
+  echo Fertig: dist\DocuFeRD.exe ^(portabel^) und installer\DocuFeRD-Setup-1.4.0.exe
 ) else (
   echo.
   echo Fertig: dist\DocuFeRD.exe
