@@ -26,6 +26,9 @@ from xml.etree import ElementTree as ET
 
 import pikepdf
 
+from docuferd import integrity
+from docuferd import validation as kosit
+
 try:  # Windows: Byte-Bereichssperren (funktioniert auch auf SMB-Freigaben)
     import msvcrt
 except ImportError:  # POSIX
@@ -72,6 +75,7 @@ INDEX_COLUMNS = (
     "Archivdatei",
     "Kaufmann",
     "Leistungszeitraum",
+    "Validierung",
 )
 
 
@@ -108,6 +112,11 @@ class ImportResult:
     xml_saved_to: Path | None = None
     message: str = ""
     skipped: bool = False   # True: bereits importiert, wurde übersprungen
+    validation_status: str = ""   # siehe docuferd.validation ("" = ungeprüft)
+    validation_message: str = ""
+    sha256_pdf: str = ""          # Hash der archivierten PDF
+    sha256_xml: str = ""          # Hash der archivierten XML
+    sha256_original: str = ""     # Hash der Originaldatei (falls vorhanden)
 
 
 # --------------------------------------------------------------------------
@@ -540,6 +549,7 @@ def append_index(archive_root: Path, result: ImportResult) -> None:
         "Archivdatei": str(result.archived_to) if result.archived_to else "",
         "Kaufmann": meta.kaufmann if meta else "",
         "Leistungszeitraum": meta.period if meta else "",
+        "Validierung": result.validation_status,
     }
     with index_path.open("a", newline="", encoding="utf-8-sig") as fh:
         writer = csv.DictWriter(fh, fieldnames=INDEX_COLUMNS, delimiter=";")
@@ -688,6 +698,12 @@ def delete_index_rows(archive_root: Path, rows_to_delete: list[dict],
                 except OSError as exc:
                     errors.append(f"{archive_file}: {exc}")
 
+        # Löschung ins Integritätsprotokoll schreiben (Nur-Anhängen)
+        try:
+            integrity.log_deleted(archive_root, removed)
+        except Exception:
+            pass  # Protokoll ist Zusatzsicherung, Löschen bleibt gültig
+
     return len(removed), errors
 
 
@@ -706,6 +722,10 @@ def import_pdf(pdf_path: Path, archive_root: Path,
             message="Keine E-Rechnungs-XML (ZUGFeRD/Factur-X/XRechnung) gefunden.",
         )
 
+    # KoSIT-Validierung der eingebetteten XML (außerhalb der Archivsperre,
+    # da der Java-Aufruf einige Sekunden dauern kann)
+    validation = kosit.validate_invoice_xml(meta.xml_content or b"")
+
     try:
         # Gesamte Archivierung + Indizierung unter einer Sperre, damit
         # mehrere Clients parallel in denselben Ordner importieren können
@@ -717,16 +737,52 @@ def import_pdf(pdf_path: Path, archive_root: Path,
                     pdf=pdf_path, ok=True, meta=meta, skipped=True,
                     message="Bereits importiert - übersprungen.",
                 )
+            # Hash der Originaldatei vor der Archivierung sichern
+            # (beim Verschieben ist sie danach am Ursprungsort weg)
+            try:
+                sha256_original = integrity.compute_sha256(pdf_path)
+            except OSError:
+                sha256_original = ""
             archived_to, xml_saved_to = archive_invoice(
                 meta, archive_root, keep_xml=keep_xml, move_instead_of_copy=move_instead_of_copy,
             )
             result = ImportResult(pdf=pdf_path, ok=True, meta=meta,
                                   archived_to=archived_to, xml_saved_to=xml_saved_to,
-                                  message="Import erfolgreich.")
+                                  message="Import erfolgreich.",
+                                  validation_status=validation.status,
+                                  validation_message=validation.message,
+                                  sha256_original=sha256_original)
+            try:
+                result.sha256_pdf = integrity.compute_sha256(archived_to)
+            except OSError:
+                pass
+            if xml_saved_to is not None:
+                try:
+                    result.sha256_xml = integrity.compute_sha256(xml_saved_to)
+                except OSError:
+                    pass
             try:
                 append_index(archive_root, result)
             except Exception:
                 pass  # Index ist Zusatzinformation, Import bleibt gültig
+            # Integritätsprotokoll: SHA-256 + Zeitstempel + Dateinamen
+            # nur-anhängend festhalten (Prüfnachweis)
+            try:
+                integrity.log_archived(
+                    archive_root,
+                    original_file=str(pdf_path),
+                    archive_pdf=str(archived_to),
+                    archive_xml=str(xml_saved_to) if xml_saved_to else "",
+                    sha256_original=sha256_original,
+                    sha256_pdf=result.sha256_pdf,
+                    sha256_xml=result.sha256_xml,
+                    validation=validation.status,
+                )
+            except Exception:
+                pass  # Protokoll ist Zusatzsicherung, Import bleibt gültig
+            if validation.status == kosit.INVALID:
+                result.message = ("Import erfolgreich, aber KoSIT-Validierung "
+                                  "fehlgeschlagen.")
     except Exception as exc:
         return ImportResult(pdf=pdf_path, ok=False, meta=meta,
                             message=f"Archivierung fehlgeschlagen: {exc}")

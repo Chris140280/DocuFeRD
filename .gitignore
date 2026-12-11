@@ -5,3 +5,4 @@ dist/
 dist-setup/
 installer/
 *.spec
+vendor/

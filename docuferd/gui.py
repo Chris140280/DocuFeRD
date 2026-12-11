@@ -19,7 +19,9 @@ from typing import Callable
 from docuferd import APP_NAME, __version__
 from docuferd.core import (ImportResult, collect_pdfs, delete_index_rows,
                            find_duplicate_rows, import_many, read_index)
+from docuferd.integrity import INTEGRITY_LOG_FILENAME, verify_integrity_log
 from docuferd.update import RELEASES_PAGE_URL, UpdateInfo, check_for_update
+from docuferd.validation import INVALID, NOT_APPLICABLE, NOT_CHECKED, VALID
 
 # Zwei Farbpaletten: dunkel (Standard) und hell
 DARK = {
@@ -60,6 +62,18 @@ LIGHT = {
     "warn": "#9a6700",
 }
 
+VALIDATION_LABELS = {
+    VALID: "gültig (KoSIT)",
+    INVALID: "ungültig",
+    NOT_APPLICABLE: "nicht anwendbar",
+    NOT_CHECKED: "nicht geprüft",
+}
+
+
+def validation_label(status: str) -> str:
+    return VALIDATION_LABELS.get(status, status if status else "-")
+
+
 COLUMNS = (
     ("Datum", 110, "w"),
     ("Rechnungssteller", 260, "w"),
@@ -68,6 +82,7 @@ COLUMNS = (
     ("Waehrung", 80, "center"),
     ("Profil", 150, "w"),
     ("Leistungszeitraum", 170, "w"),
+    ("Validierung", 140, "w"),
     ("Archivdatei", 340, "w"),
 )
 
@@ -114,6 +129,7 @@ class SortableTable(ttk.Frame):
         self.tree.tag_configure("odd", background=self.P["row_alt"])
         self.tree.tag_configure("even", background=self.P["row"])
         self.tree.tag_configure("error", foreground=self.P["red"])
+        self.tree.tag_configure("warn", foreground=self.P["warn"])
         self.tree.bind("<Double-1>", self._on_double)
         self.tree.bind("<Return>", self._on_double)
 
@@ -133,9 +149,15 @@ class SortableTable(ttk.Frame):
                 m.currency if m else "-",
                 m.profile if m else "-",
                 m.period if m else "-",
+                validation_label(res.validation_status),
                 str(res.archived_to) if res.archived_to else "-",
             )
-            tag = "error" if not res.ok else ("even" if i % 2 == 0 else "odd")
+            if not res.ok:
+                tag = "error"
+            elif res.validation_status == INVALID:
+                tag = "warn"
+            else:
+                tag = "even" if i % 2 == 0 else "odd"
             self.tree.insert("", "end", values=values, tags=(tag,))
 
     def _sort_key(self, res: ImportResult):
@@ -157,6 +179,7 @@ class SortableTable(ttk.Frame):
             m.currency if m else "",
             m.profile if m else "",
             m.period if m else "",
+            validation_label(res.validation_status),
             str(res.archived_to) if res.archived_to else "",
         )
         return str(values[idx]).lower()
@@ -201,6 +224,7 @@ class ArchiveOverview(tk.Toplevel):
         ("Waehrung", 70, "center"),
         ("Profil", 130, "w"),
         ("Leistungszeitraum", 150, "w"),
+        ("Validierung", 130, "w"),
         ("Archivdatei", 320, "w"),
     )
 
@@ -264,6 +288,10 @@ class ArchiveOverview(tk.Toplevel):
                   style="Sub.TLabel").pack(side="left")
         ttk.Button(bottom, text="Duplikate suchen", style="Ghost.TButton",
                    command=self.search_duplicates).pack(side="right")
+        self.btn_check_integrity = ttk.Button(bottom, text="Integrität prüfen",
+                                              style="Ghost.TButton",
+                                              command=self.check_integrity)
+        self.btn_check_integrity.pack(side="right", padx=(0, 8))
         self.btn_delete = ttk.Button(bottom, text="Auswahl löschen",
                                      style="Ghost.TButton",
                                      command=self.delete_selected)
@@ -305,7 +333,11 @@ class ArchiveOverview(tk.Toplevel):
         self.tree.delete(*self.tree.get_children())
         rows = self._ordered_rows()
         for i, row in enumerate(rows):
-            values = tuple(row.get(name, "") for name, _, _ in self.COLUMNS)
+            values = tuple(
+                validation_label(row.get(name, ""))
+                if name == "Validierung" else row.get(name, "")
+                for name, _, _ in self.COLUMNS
+            )
             if id(row) in self.dup_ids:
                 tag = "dup"
             else:
@@ -344,6 +376,40 @@ class ArchiveOverview(tk.Toplevel):
                 arrow = "  \u25be" if self.sort_reverse else "  \u25b4"
             self.tree.heading(name, text=name + arrow)
         self._refresh()
+
+    def check_integrity(self):
+        """Prüft die Hash-Kette des Integritätsprotokolls (Prüfnachweis)."""
+        self.btn_check_integrity.state(["disabled"])
+        def worker():
+            try:
+                ok, problems = verify_integrity_log(self.archive_root)
+            except Exception as exc:
+                ok, problems = False, [str(exc)]
+            self.after(0, lambda: self._integrity_checked(ok, problems))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _integrity_checked(self, ok: bool, problems: list[str]):
+        self.btn_check_integrity.state(["!disabled"])
+        log_path = self.archive_root / INTEGRITY_LOG_FILENAME
+        if not log_path.exists():
+            messagebox.showinfo(
+                APP_NAME,
+                "Noch kein Integritätsprotokoll vorhanden.\n"
+                f"({log_path})\n\nDas Protokoll wird beim Archivieren "
+                "jeder Rechnung angelegt.")
+            return
+        if ok:
+            messagebox.showinfo(
+                APP_NAME,
+                "Integritätsprotokoll ist intakt.\n\n"
+                f"({log_path})\n"
+                "Alle Hashwerte und die Hash-Kette sind in Ordnung.")
+            return
+        messagebox.showerror(
+            APP_NAME,
+            "Integritätsprotokoll NICHT intakt!\n\n"
+            + "\n".join(problems[:10])
+            + ("\n..." if len(problems) > 10 else ""))
 
     def _open_selected(self, _event=None):
         rows = self._ordered_rows()
@@ -670,6 +736,16 @@ class DocuFeRDApp(tk.Tk):
              "als '<Datum>_<Rechnungssteller>_<Rechnungsnummer>.pdf' gespeichert. "
              "Die Original-PDF wird mitgespeichert (Kopie oder Verschieben, "
              "einstellbar), zusätzlich liegt die XML neben der PDF."),
+            ("KoSIT-Validierung",
+             "Beim Import wird die eingebettete E-Rechnungs-XML mit "
+             "offiziellen Validatoren geprüft: zuerst mit dem KoSIT-Validator "
+             "(Regelwerk XRechnung/EN 16931), bei ZUGFeRD 1.0/2.x und "
+             "Factur-X-Profilen zusätzlich mit dem Mustangproject-Validator. "
+             "Das Ergebnis steht in der Spalte 'Validierung': "
+             "'gültig (KoSIT)', 'ungültig' (Zeile orange markiert), "
+             "'nicht anwendbar' (vom Regelwerk nicht abgedeckt) oder "
+             "'nicht geprüft'. Ungültige Rechnungen werden trotzdem "
+             "archiviert, aber auffällig markiert."),
             ("Sortieren und Finden",
              "Klicken Sie auf einen Spaltenkopf der Tabelle, um nach Datum, "
              "Rechnungssteller, Betrag usw. zu sortieren. Doppelklick auf eine "
@@ -684,6 +760,16 @@ class DocuFeRDApp(tk.Tk):
              "doppelte Einträge (gleiche Kombination aus Datum, Steller, "
              "Nummer und Betrag) orange - über das Kontrollfeld lassen sich "
              "nur diese anzeigen."),
+            ("Integritätsprotokoll",
+             "Für jede archivierte Datei berechnet DocuFeRD einen SHA-256-"
+             "Hashwert und legt ihn mit Zeitstempel und Dateiname im "
+             "Archivordner unter 'integritaetsprotokoll.jsonl' ab. Das "
+             "Protokoll wird nur-anhängend geführt und hash-verkettet: "
+             "Jeder Eintrag verweist auf seinen Vorgänger, Löschungen "
+             "werden als eigene Einträge festgehalten. Über 'Übersicht' -> "
+             "'Integrität prüfen' lässt sich nachweisen, dass die "
+             "protokollierten Einträge unverändert sind - Grundlage für "
+             "den Integritätsnachweis bei einer Prüfung."),
             ("Design",
              "Über den Button 'Helles Design' / 'Dunkles Design' wechseln Sie "
              "das Erscheinungsbild. Die Auswahl wird gespeichert."),
@@ -850,8 +936,12 @@ class DocuFeRDApp(tk.Tk):
         ok = sum(1 for r in results if r.ok and not r.skipped)
         skipped = sum(1 for r in results if r.skipped)
         fails = sum(1 for r in results if not r.ok)
+        invalid = sum(1 for r in results
+                      if r.ok and r.validation_status == INVALID)
         self.progress.config(value=self.progress["maximum"])
         msg = f"{ok} importiert"
+        if invalid:
+            msg += f", {invalid} KoSIT-Validierung fehlgeschlagen (orange)"
         if skipped:
             msg += f", {skipped} bereits vorhanden (übersprungen)"
         if fails:

@@ -3,7 +3,7 @@
 ; Lizenz: MIT (siehe LICENSE)
 
 #define MyAppName "DocuFeRD"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "CHFDev - Christian Franke"
 #define MyAppExeName "DocuFeRD.exe"
 
@@ -44,6 +44,7 @@ Source: "assets\docuferd.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "assets\docuferd_512.png"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "Verfahrensdokumentation.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\docuferd.ico"

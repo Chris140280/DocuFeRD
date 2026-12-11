@@ -16,6 +16,21 @@ Copyright (c) 2025 CHFDev - Christian Franke
 - Die importierte Original-PDF wird mitgespeichert (Kopie oder Verschieben, wählbar),
   die XML liegt zusätzlich neben der PDF im Archiv.
 - CSV-Index (`index.csv`) im Archiv mit allen Metadaten.
+- **Validierung (KoSIT + Mustangproject)**: Beim Import wird die eingebettete
+  E-Rechnungs-XML zuerst mit dem offiziellen KoSIT-Validator (Regelwerk
+  XRechnung/EN 16931) geprüft; für ZUGFeRD 1.0/2.x und Factur-X-Profile, die
+  das KoSIT-Regelwerk nicht anwendet, zusätzlich mit dem Mustangproject-Validator.
+  Das Ergebnis (gültig / ungültig / nicht anwendbar / nicht geprüft) steht in
+  der Spalte **Validierung**; ungültige Rechnungen werden zwar archiviert,
+  aber orange markiert.
+- **Integritätsprotokoll**: Für jede archivierte Datei wird ein SHA-256-Hashwert
+  berechnet und mit Zeitstempel und Dateiname in `integritaetsprotokoll.jsonl`
+  im Archivordner geschrieben (nur-anhängend, hash-verkettet). Auch Löschungen
+  werden protokolliert. Über **Übersicht → Integrität prüfen** lässt sich der
+  Integritätsnachweis für Prüfungen führen. Für den GoBD-konformen Einsatz
+  liegt eine Vorlage der Verfahrensdokumentation bei:
+  [`Verfahrensdokumentation.md`](Verfahrensdokumentation.md) (vom Unternehmen
+  mit den betrieblichen Angaben zu ergänzen).
 - Bereits importierte Rechnungen (gleiche Kombination aus Datum, Steller,
   Nummer und Betrag) werden beim Import automatisch uebersprungen.
 - Paralleler Zugriff: Mehrere Arbeitsplätze können denselben Archivordner
@@ -65,7 +80,7 @@ Benötigt: Python 3.11+ mit `pip install pikepdf pillow`
 
 ## Installation (Setup)
 
-Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.2.2.exe`.
+Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.4.0.exe`.
 Es bietet: Sprachwahl (Deutsch/Englisch), Lizenzanzeige (MIT),
 Startmenü-Verknüpfung, optionalen Desktop-Icon, Deinstallation über die
 Systemsteuerung. Archivierte Rechnungen unter `%APPDATA%\DocuFeRD`
@@ -78,16 +93,23 @@ build_exe.bat
 ```
 
 baut die exe (PyInstaller) und, falls Inno Setup 6 installiert ist,
-das Installationspaket (`setup.iss` → `installer\`).
+das Installationspaket (`setup.iss` → `installer\`). Die Validatoren
+(KoSIT-Validator, XRechnung-Regelwerk, Mustangproject-CLI, schlanke JRE)
+werden automatisch unter `vendor\` geladen und mitgebündelt - Internetzugang
+und ein JDK mit `jlink` sind dafür einmalig nötig (Nachladen mit
+`python tools\get_validator.py`).
 
 ## Tests
 
 ```bat
 python tests\make_test_pdfs.py
+python -m unittest discover -s tests
 ```
 
 Erzeugt Beispiel-PDFs (ZUGFeRD 1.0, ZUGFeRD 2.x, XRechnung, ohne XML) und
-prüft Extraktion, Archivierung und Index.
+prüft Extraktion, Archivierung und Index. Die Unit-Tests decken zusätzlich
+Integritätsprotokoll, KoSIT-Validierung, Duplikate/Löschen, Parallelzugriff
+und Update-Prüfung ab.
 
 ## Lizenz
 
@@ -113,6 +135,10 @@ mit ihren jeweiligen Lizenzen:
 | Pillow | MIT-CMU (HPND) | Icon-Erzeugung |
 | PyInstaller | GPL mit Bootloader-Ausnahme | exe-Verpackung (nur Build-Werkzeug) |
 | Python / tkinter | PSF-Lizenz | Laufzeitumgebung |
+| KoSIT Validator (validator.jar) | Apache-2.0 | Prüfung der E-Rechnungs-XML (mitgebündelt) |
+| Validator Configuration XRechnung | KoSIT, frei nutzbar | Regelwerk XRechnung/EN 16931 (mitgebündelt) |
+| Mustangproject (Mustang-CLI.jar) | Apache-2.0 | Zweitvalidator für ZUGFeRD 1.0/2.x, Factur-X (mitgebündelt) |
+| Java-Laufzeit (jlink-JRE) | GPL-2.0 mit Classpath-Ausnahme | Ausführung der Validatoren (mitgebündelt) |
 
 `docuferd` selbst enthält keine Kopien fremden Codes; die genannten
 Bibliotheken werden zur Laufzeit bzw. beim Build als separate Werke
@@ -121,10 +147,15 @@ eingebunden und verändern die Lizenz des DocuFeRD-Quellcodes (MIT) nicht.
 ## Projektstruktur
 
 ```
-docuferd/core.py      Extraktion, Parsing, Archivierung, Index
-docuferd/gui.py       Oberfläche (tkinter, dunkles Design)
-docuferd/icon_gen.py  Icon-Generator (Pillow)
-assets/               docuferd.ico (16-256 px), PNG 512/1024 px
-tests/                Test-PDF-Generator und Verifikation
-main.py               Startpunkt
+docuferd/core.py       Extraktion, Parsing, Archivierung, Index
+docuferd/gui.py        Oberfläche (tkinter, dunkles Design)
+docuferd/integrity.py  SHA-256-Integritätsprotokoll (hash-verkettet)
+docuferd/validation.py Validator-Anbindung (KoSIT + Mustangproject, Java)
+docuferd/icon_gen.py   Icon-Generator (Pillow)
+assets/                docuferd.ico (16-256 px), PNG 512/1024 px
+tests/                 Test-PDF-Generator und Verifikation
+tools/get_validator.py Lädt KoSIT- + Mustangproject-Validator, baut JRE
+vendor/kosit/         validator.jar, rules/, jre/ (nicht im Git)
+vendor/mustang/       mustang-cli.jar (nicht im Git)
+main.py                Startpunkt
 ```

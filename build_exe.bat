@@ -14,17 +14,34 @@ rem Die --onedir-Variante entpackt nichts und ist dagegen unanfaellig.
 cd /d "%~dp0"
 pip install pikepdf pillow pyinstaller
 
-python -m PyInstaller --noconfirm --clean --windowed --onefile --name DocuFeRD --icon assets\docuferd.ico --add-data "assets;assets" main.py
+rem KoSIT- und Mustangproject-Validator bündeln: falls vendor/ fehlt,
+rem erst herunterladen (validator.jar + XRechnung-Regelwerk + schlanke JRE
+rem + mustang-cli.jar, siehe tools/get_validator.py)
+if not exist "vendor\kosit\validator.jar" goto :need_validator
+if not exist "vendor\mustang\mustang-cli.jar" goto :need_validator
+goto :pyinstaller
+:need_validator
+  echo Validator werden heruntergeladen ...
+  python tools\get_validator.py
+  if errorlevel 1 (
+    echo Validator konnten nicht geladen werden - Build ohne Validierung fortsetzen.
+    set "KOSIT_DATA="
+    goto :pyinstaller
+  )
+set "KOSIT_DATA=--add-data vendor\kosit\validator.jar;validator --add-data vendor\kosit\rules;validator\rules --add-data vendor\kosit\jre;validator\jre --add-data vendor\mustang\mustang-cli.jar;validator"
+
+:pyinstaller
+python -m PyInstaller --noconfirm --clean --windowed --onefile --name DocuFeRD --icon assets\docuferd.ico --add-data "assets;assets" %KOSIT_DATA% main.py
 if errorlevel 1 goto :fehler
 
-python -m PyInstaller --noconfirm --clean --windowed --onedir --name DocuFeRD --distpath dist-setup --workpath build-setup --specpath build-setup --icon "%~dp0assets\docuferd.ico" --add-data "%~dp0assets;assets" main.py
+python -m PyInstaller --noconfirm --clean --windowed --onedir --name DocuFeRD --distpath dist-setup --workpath build-setup --specpath build-setup --icon "%~dp0assets\docuferd.ico" --add-data "%~dp0assets;assets" %KOSIT_DATA% main.py
 if errorlevel 1 goto :fehler
 
 set ISCC="%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if exist %ISCC% (
   %ISCC% setup.iss
   echo.
-  echo Fertig: dist\DocuFeRD.exe (portabel) und installer\DocuFeRD-Setup-1.3.0.exe
+  echo Fertig: dist\DocuFeRD.exe (portabel) und installer\DocuFeRD-Setup-1.4.0.exe
 ) else (
   echo.
   echo Fertig: dist\DocuFeRD.exe
