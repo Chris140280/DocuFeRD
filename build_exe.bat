@@ -14,22 +14,19 @@ rem Die --onedir-Variante entpackt nichts und ist dagegen unanfaellig.
 cd /d "%~dp0"
 pip install pikepdf pillow pypdfium2 pyinstaller
 
+rem Absolute Pfade noetig: PyInstaller loest --add-data relativ zum --specpath auf
+set "KOSIT_DATA=--add-data %~dp0vendor\kosit\validator.jar;validator --add-data %~dp0vendor\kosit\rules;validator\rules --add-data %~dp0vendor\kosit\jre;validator\jre --add-data %~dp0vendor\mustang\mustang-cli.jar;validator"
+
 rem KoSIT- und Mustangproject-Validator bündeln: falls vendor/ fehlt,
 rem erst herunterladen (validator.jar + XRechnung-Regelwerk + schlanke JRE
 rem + mustang-cli.jar, siehe tools/get_validator.py)
-if not exist "vendor\kosit\validator.jar" goto :need_validator
-if not exist "vendor\mustang\mustang-cli.jar" goto :need_validator
-goto :pyinstaller
-:need_validator
-  echo Validator werden heruntergeladen ...
-  python tools\get_validator.py
-  if errorlevel 1 (
-    echo Validator konnten nicht geladen werden - Build ohne Validierung fortsetzen.
-    set "KOSIT_DATA="
-    goto :pyinstaller
-  )
-rem Absolute Pfade noetig: PyInstaller loest --add-data relativ zum --specpath auf
-set "KOSIT_DATA=--add-data %~dp0vendor\kosit\validator.jar;validator --add-data %~dp0vendor\kosit\rules;validator\rules --add-data %~dp0vendor\kosit\jre;validator\jre --add-data %~dp0vendor\mustang\mustang-cli.jar;validator"
+if exist "vendor\kosit\validator.jar" if exist "vendor\mustang\mustang-cli.jar" goto :pyinstaller
+echo Validator werden heruntergeladen ...
+python tools\get_validator.py
+if errorlevel 1 (
+  echo Validator konnten nicht geladen werden - Build ohne Validierung fortsetzen.
+  set "KOSIT_DATA="
+)
 
 :pyinstaller
 python -m PyInstaller --noconfirm --clean --windowed --onefile --name DocuFeRD --icon assets\docuferd.ico --add-data "assets;assets" %KOSIT_DATA% main.py
