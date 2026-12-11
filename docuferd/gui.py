@@ -246,6 +246,8 @@ class ArchiveOverview(tk.Toplevel):
         self.sort_col: str | None = None
         self.sort_reverse = False
         self.dup_ids: set[int] = set()  # id() der Zeilen-Dicts mit Duplikat
+        self._maximized = False
+        self._prev_geometry = "1240x640"
 
         head = ttk.Frame(self)
         head.pack(fill="x", padx=16, pady=(14, 6))
@@ -253,6 +255,18 @@ class ArchiveOverview(tk.Toplevel):
                   style="Title.TLabel").pack(side="left")
         self.count_lbl = ttk.Label(head, text="", style="Sub.TLabel")
         self.count_lbl.pack(side="left", padx=(14, 0))
+
+        # Fenstersteuerung: Da transient()-Fenster unter Windows keine
+        # Maximieren-Schaltfläche in der Titelleiste haben, gibt es sie hier.
+        win_btns = ttk.Frame(head)
+        win_btns.pack(side="right")
+        self.btn_maximize = ttk.Button(win_btns, text="Maximieren",
+                                       style="Ghost.TButton",
+                                       command=self.toggle_maximize)
+        self.btn_maximize.pack(side="left")
+        ttk.Button(win_btns, text="Fenster anordnen", style="Ghost.TButton",
+                   command=self.arrange_windows).pack(side="left", padx=(8, 0))
+        self.bind("<F11>", lambda _e: self.toggle_maximize())
 
         search_row = ttk.Frame(self)
         search_row.pack(fill="x", padx=16, pady=(0, 8))
@@ -315,6 +329,57 @@ class ArchiveOverview(tk.Toplevel):
         x = self.master.winfo_rootx() + (self.master.winfo_width() - w) // 2
         y = self.master.winfo_rooty() + (self.master.winfo_height() - h) // 3
         self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+
+    @staticmethod
+    def _workarea() -> tuple[int, int, int, int]:
+        """Arbeitsfläche des Bildschirms (ohne Taskleiste) als (x, y, Breite, Höhe)."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            rect = wintypes.RECT()
+            # SPI_GETWORKAREA = 0x0030
+            if ctypes.windll.user32.SystemParametersInfoW(
+                    0x0030, 0, ctypes.byref(rect), 0):
+                return (rect.left, rect.top,
+                        rect.right - rect.left, rect.bottom - rect.top)
+        except Exception:
+            pass
+        return 0, 0, 0, 0
+
+    def toggle_maximize(self):
+        """Schaltet zwischen Vollbild-Arbeitsfläche und vorheriger Größe um."""
+        if self._maximized:
+            self.geometry(self._prev_geometry)
+            self._maximized = False
+            self.btn_maximize.config(text="Maximieren")
+        else:
+            self._prev_geometry = self.geometry()
+            x, y, w, h = self._workarea_or_screen()
+            self.geometry(f"{w}x{h}+{x}+{y}")
+            self._maximized = True
+            self.btn_maximize.config(text="Wiederherstellen")
+
+    def arrange_windows(self):
+        """Ordnet Hauptfenster und Übersicht automatisch nebeneinander an."""
+        x, y, w, h = self._workarea_or_screen()
+        gap = 8
+        half = w // 2
+        main = self.master
+        main.geometry(f"{half - gap}x{h}+{x}+{y}")
+        self.geometry(f"{w - half - gap}x{h}+{x + half + gap}+{y}")
+        self._maximized = False
+        self.btn_maximize.config(text="Maximieren")
+        main.update_idletasks()
+        self.lift()
+
+    def _workarea_or_screen(self) -> tuple[int, int, int, int]:
+        x, y, w, h = self._workarea()
+        if w <= 0 or h <= 0:
+            x, y = 0, 0
+            w = self.winfo_screenwidth()
+            h = self.winfo_screenheight()
+        return x, y, w, h
 
     def _apply_filter(self):
         term = self.var_search.get().strip().lower()

@@ -3,7 +3,7 @@
 **Verfahren:** DocuFeRD - Extraktion und revisionssichere Archivierung von
 E-Rechnungen (ZUGFeRD 1.0, ZUGFeRD 2.x / Factur-X, XRechnung)
 
-**Dokumentversion:** 1.0  **Verfahrensversion:** DocuFeRD 1.4.0
+**Dokumentversion:** 1.0  **Verfahrensversion:** DocuFeRD 1.5.0
 **Erstellt:** 11.12.2026  **Erstellt von:** CHFDev - Christian Franke
 **Prüffrequenz der Dokumentation:** jährlich und bei jeder Änderung des Verfahrens
 
@@ -269,7 +269,7 @@ von der Prüfung als Verstoß gemeldet.
 
 ## 9. Zuordnung der GoBD-Formalia
 
-| GoBD-Anforderung | Umsetzung in DocuFeRD 1.4.0 |
+| GoBD-Anforderung | Umsetzung in DocuFeRD 1.5.0 |
 |---|---|
 | Unveränderbare Wiedergabe des Belegbildes | 1:1-Kopie der E-Rechnungs-PDF (SHA-256-gesichert) |
 | Maschinenlesbarkeit der Datenstruktur | Mitarchivierte Original-XML, Metadaten in `index.csv` |
@@ -288,6 +288,7 @@ von der Prüfung als Verstoß gemeldet.
 | 1.0.0 - 1.2.2 | Extraktion und Archivierung, Update-Prüfung, Archivübersicht |
 | 1.3.0 | Duplikatprüfung, dokumentiertes Löschen aus der Übersicht |
 | 1.4.0 | KoSIT-/Mustangproject-Validierung der XML; SHA-256-Integritätsprotokoll (hash-verkettet, nur-anhängend); Prüffunktion in der Übersicht |
+| 1.5.0 | Keine Änderung am Archivverfahren; Bedienoberfläche erweitert (Übersichtsfenster: Maximieren/Wiederherstellen, automatische Fensteranordnung) |
 
 Die für ein Archiv gültige Verfahrensversion ergibt sich aus der
 Programmversion, mit der die Einträge erzeugt wurden; ältere

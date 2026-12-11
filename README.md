@@ -46,7 +46,9 @@ Copyright (c) 2025 CHFDev - Christian Franke
   (sortierbar, mit Textfilter); Doppelklick öffnet die archivierte PDF, bei
   Fehlen die Originaldatei. Mehrere Zeilen lassen sich markieren (Strg/
   Umschalt) und inklusive archivierter PDF/XML löschen; die Duplikatsuche
-  markiert doppelte Einträge und kann nur diese anzeigen.
+  markiert doppelte Einträge und kann nur diese anzeigen. Das
+  Übersichtsfenster lässt sich maximieren (auch mit F11) und gemeinsam mit
+  dem Hauptfenster automatisch nebeneinander anordnen.
 
 ## Starten
 
@@ -80,7 +82,7 @@ Benötigt: Python 3.11+ mit `pip install pikepdf pillow`
 
 ## Installation (Setup)
 
-Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.4.0.exe`.
+Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.5.0.exe`.
 Es bietet: Sprachwahl (Deutsch/Englisch), Lizenzanzeige (MIT),
 Startmenü-Verknüpfung, optionalen Desktop-Icon, Deinstallation über die
 Systemsteuerung. Archivierte Rechnungen unter `%APPDATA%\DocuFeRD`
