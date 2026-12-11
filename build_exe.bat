@@ -12,7 +12,7 @@ rem beim Start nach %TEMP% entpacken - Virenscanner koennen dort genau
 rem waehrend des Entpackens eingreifen ("Failed to load Python DLL").
 rem Die --onedir-Variante entpackt nichts und ist dagegen unanfaellig.
 cd /d "%~dp0"
-pip install pikepdf pillow pyinstaller
+pip install pikepdf pillow pypdfium2 pyinstaller
 
 rem KoSIT- und Mustangproject-Validator bündeln: falls vendor/ fehlt,
 rem erst herunterladen (validator.jar + XRechnung-Regelwerk + schlanke JRE
@@ -42,7 +42,7 @@ set ISCC="%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if exist %ISCC% (
   %ISCC% setup.iss
   echo.
-  echo Fertig: dist\DocuFeRD.exe ^(portabel^) und installer\DocuFeRD-Setup-1.5.0.exe
+  echo Fertig: dist\DocuFeRD.exe ^(portabel^) und installer\DocuFeRD-Setup-1.6.0.exe
 ) else (
   echo.
   echo Fertig: dist\DocuFeRD.exe

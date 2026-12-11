@@ -41,14 +41,22 @@ Copyright (c) 2025 CHFDev - Christian Franke
   angezeigt und verlinken auf die Downloadseite.
 - Moderne dunkle Oberfläche mit sortierbarer Tabelle (Klick auf Spaltenkopf:
   Datum, Rechnungssteller, Betrag, etc.), Statistikkacheln und Fortschrittsanzeige.
-- Doppelklick auf eine Tabellenzeile öffnet die archivierte PDF.
+- Doppelklick auf eine Tabellenzeile öffnet die integrierte Rechnungsansicht
+  (PDF- und XML-Viewer im Programm).
+- **Rechnungsansicht (integrierter PDF- und XML-Viewer)**: Doppelklick auf eine
+  Rechnung (Tabelle oder Übersicht, Button **Anzeigen**) zeigt sie direkt im
+  Programm - ganz ohne externes Programm. Der PDF-Reiter bietet
+  Seitenblätterung, Zoom (Strg +/−, 'Seitenbreite') und Mausrad-Scrollen,
+  der XML-Reiter zeigt die E-Rechnungs-XML formatiert mit farbiger
+  Hervorhebung und Suche. Über **Extern öffnen** wird die PDF bei Bedarf
+  an das Standardprogramm übergeben.
 - **Übersicht** zeigt alle importierten E-Rechnungen aus der Archiv-Indexdatei
-  (sortierbar, mit Textfilter); Doppelklick öffnet die archivierte PDF, bei
-  Fehlen die Originaldatei. Mehrere Zeilen lassen sich markieren (Strg/
-  Umschalt) und inklusive archivierter PDF/XML löschen; die Duplikatsuche
-  markiert doppelte Einträge und kann nur diese anzeigen. Das
-  Übersichtsfenster lässt sich maximieren (auch mit F11) und gemeinsam mit
-  dem Hauptfenster automatisch nebeneinander anordnen.
+  (sortierbar, mit Textfilter); Doppelklick öffnet die integrierte
+  Rechnungsansicht, **Extern öffnen** die Datei im Standardprogramm. Mehrere
+  Zeilen lassen sich markieren (Strg/Umschalt) und inklusive archivierter
+  PDF/XML löschen; die Duplikatsuche markiert doppelte Einträge und kann nur
+  diese anzeigen. Das Übersichtsfenster lässt sich maximieren (auch mit F11)
+  und gemeinsam mit dem Hauptfenster automatisch nebeneinander anordnen.
 
 ## Starten
 
@@ -66,7 +74,7 @@ oder
 python main.py
 ```
 
-Benötigt: Python 3.11+ mit `pip install pikepdf pillow`
+Benötigt: Python 3.11+ mit `pip install pikepdf pillow pypdfium2`
 (tkinter ist bei der Windows-Installation von Python dabei).
 
 ## Verwendung
@@ -82,7 +90,7 @@ Benötigt: Python 3.11+ mit `pip install pikepdf pillow`
 
 ## Installation (Setup)
 
-Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.5.0.exe`.
+Das Installationspaket liegt unter `installer\DocuFeRD-Setup-1.6.0.exe`.
 Es bietet: Sprachwahl (Deutsch/Englisch), Lizenzanzeige (MIT),
 Startmenü-Verknüpfung, optionalen Desktop-Icon, Deinstallation über die
 Systemsteuerung. Archivierte Rechnungen unter `%APPDATA%\DocuFeRD`

@@ -3,7 +3,7 @@
 **Verfahren:** DocuFeRD - Extraktion und revisionssichere Archivierung von
 E-Rechnungen (ZUGFeRD 1.0, ZUGFeRD 2.x / Factur-X, XRechnung)
 
-**Dokumentversion:** 1.0  **Verfahrensversion:** DocuFeRD 1.5.0
+**Dokumentversion:** 1.1  **Verfahrensversion:** DocuFeRD 1.6.0
 **Erstellt:** 11.12.2026  **Erstellt von:** CHFDev - Christian Franke
 **Prüffrequenz der Dokumentation:** jährlich und bei jeder Änderung des Verfahrens
 
@@ -31,6 +31,9 @@ Das Verfahren umfasst:
 5. Führung eines unveränderlichen (nur-anhängbaren, hash-verketteten)
    Integritätsprotokolls
 6. Pflege (Übersicht, Duplikatprüfung, dokumentiertes Löschen)
+7. Anzeige archivierter Belege in der integrierten Rechnungsansicht
+   (PDF- und XML-Viewer im Programm; rein lesend, ohne Änderung der
+   Archivdaten)
 
 Nicht Gegenstand dieses Verfahrens ist die Buchführung selbst; DocuFeRD
 archiviert die Ursprungs-Belege maschinenlesbar und in unveränderter
@@ -262,6 +265,11 @@ von der Prüfung als Verstoß gemeldet.
 - Programmzugriff: Anwender erhalten Schreibzugriff auf das Archiv;
   dadurch besteht technisch die Möglichkeit zur Löschung. Deren
   Nachvollziehbarkeit stellt das Integritätsprotokoll sicher.
+- Die integrierte Rechnungsansicht (PDF-/XML-Viewer, ab Version 1.6.0)
+  arbeitet ausschließlich lesend auf den archivierten Dateien; sie nimmt
+  keine Änderungen an Archivdaten, Index oder Protokoll vor. Über
+  "Extern öffnen" werden Dateien ausschließlich im Lesemodus an das
+  jeweilige Standardprogramm übergeben.
 - Es wird empfohlen, dem Buchhaltungspersonal Vollzugriff und allen
   anderen nur Leserechte auf das Archiv zu erteilen.
 - Programmänderungen erfolgen ausschließlich über signierte/geprüfte
@@ -269,7 +277,7 @@ von der Prüfung als Verstoß gemeldet.
 
 ## 9. Zuordnung der GoBD-Formalia
 
-| GoBD-Anforderung | Umsetzung in DocuFeRD 1.5.0 |
+| GoBD-Anforderung | Umsetzung in DocuFeRD 1.6.0 |
 |---|---|
 | Unveränderbare Wiedergabe des Belegbildes | 1:1-Kopie der E-Rechnungs-PDF (SHA-256-gesichert) |
 | Maschinenlesbarkeit der Datenstruktur | Mitarchivierte Original-XML, Metadaten in `index.csv` |
@@ -289,6 +297,7 @@ von der Prüfung als Verstoß gemeldet.
 | 1.3.0 | Duplikatprüfung, dokumentiertes Löschen aus der Übersicht |
 | 1.4.0 | KoSIT-/Mustangproject-Validierung der XML; SHA-256-Integritätsprotokoll (hash-verkettet, nur-anhängend); Prüffunktion in der Übersicht |
 | 1.5.0 | Keine Änderung am Archivverfahren; Bedienoberfläche erweitert (Übersichtsfenster: Maximieren/Wiederherstellen, automatische Fensteranordnung) |
+| 1.6.0 | Keine Änderung am Archivverfahren; integrierte Rechnungsansicht (PDF-Viewer über pypdfium2, XML-Viewer mit Suche) zum Anzeigen archivierter Belege ohne externes Programm; rein lesend |
 
 Die für ein Archiv gültige Verfahrensversion ergibt sich aus der
 Programmversion, mit der die Einträge erzeugt wurden; ältere

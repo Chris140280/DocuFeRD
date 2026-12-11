@@ -22,6 +22,7 @@ from docuferd.core import (ImportResult, collect_pdfs, delete_index_rows,
 from docuferd.integrity import INTEGRITY_LOG_FILENAME, verify_integrity_log
 from docuferd.update import RELEASES_PAGE_URL, UpdateInfo, check_for_update
 from docuferd.validation import INVALID, NOT_APPLICABLE, NOT_CHECKED, VALID
+from docuferd.viewers import open_invoice_viewer
 
 # Zwei Farbpaletten: dunkel (Standard) und hell
 DARK = {
@@ -213,7 +214,8 @@ class ArchiveOverview(tk.Toplevel):
     """Übersicht aller importierten E-Rechnungen aus der Archiv-Indexdatei.
 
     Zeigt die Zeilen der index.csv an; Doppelklick (oder Enter) öffnet die
-    archivierte PDF, bei Fehlen die Originaldatei.
+    integrierte Rechnungsansicht (PDF- und XML-Viewer im Programm);
+    'Extern öffnen' übergibt die Datei an das Standardprogramm.
     """
 
     COLUMNS = (
@@ -298,7 +300,8 @@ class ArchiveOverview(tk.Toplevel):
         bottom = ttk.Frame(self)
         bottom.pack(fill="x", padx=16, pady=(6, 14))
         ttk.Label(bottom, text="Mehrfachauswahl mit Strg/Umschalt; "
-                               "Doppelklick öffnet die archivierte PDF.",
+                               "Doppelklick öffnet die Rechnungsansicht "
+                               "(PDF und XML im Programm).",
                   style="Sub.TLabel").pack(side="left")
         ttk.Button(bottom, text="Duplikate suchen", style="Ghost.TButton",
                    command=self.search_duplicates).pack(side="right")
@@ -310,7 +313,12 @@ class ArchiveOverview(tk.Toplevel):
                                      style="Ghost.TButton",
                                      command=self.delete_selected)
         self.btn_delete.pack(side="right", padx=(0, 8))
-        ttk.Button(bottom, text="Schließen", style="Primary.TButton",
+        ttk.Button(bottom, text="Extern öffnen", style="Ghost.TButton",
+                   command=lambda: self._open_selected(extern=True)
+                   ).pack(side="right", padx=(0, 8))
+        ttk.Button(bottom, text="Anzeigen", style="Primary.TButton",
+                   command=self._open_selected).pack(side="right", padx=(0, 8))
+        ttk.Button(bottom, text="Schließen", style="Ghost.TButton",
                    command=self.destroy).pack(side="right", padx=(0, 8))
 
         self.tree.tag_configure("odd", background=P["row_alt"])
@@ -476,14 +484,14 @@ class ArchiveOverview(tk.Toplevel):
             + "\n".join(problems[:10])
             + ("\n..." if len(problems) > 10 else ""))
 
-    def _open_selected(self, _event=None):
+    def _open_selected(self, _event=None, extern: bool = False):
         rows = self._ordered_rows()
         sel = self.tree.selection()
         if not sel:
             return
         idx = self.tree.index(sel[0])
         if 0 <= idx < len(rows):
-            self.on_open(rows[idx])
+            self.on_open(rows[idx], extern=extern)
 
     def _selected_rows(self) -> list[dict]:
         """Alle gerade markierten Zeilen in Anzeigereihenfolge."""
@@ -814,8 +822,19 @@ class DocuFeRDApp(tk.Tk):
             ("Sortieren und Finden",
              "Klicken Sie auf einen Spaltenkopf der Tabelle, um nach Datum, "
              "Rechnungssteller, Betrag usw. zu sortieren. Doppelklick auf eine "
-             "Zeile öffnet die archivierte PDF. Der Archivordner enthält zudem "
-             "eine CSV-Indexdatei (index.csv) mit allen Metadaten."),
+             "Zeile öffnet die integrierte Rechnungsansicht. Der Archivordner "
+             "enthält zudem eine CSV-Indexdatei (index.csv) mit allen "
+             "Metadaten."),
+            ("Rechnungsansicht (PDF- und XML-Viewer)",
+             "Doppelklick auf eine Rechnung (oder 'Anzeigen' in der "
+             "Übersicht) öffnet sie direkt im Programm - ganz ohne externes "
+             "Programm. Der Reiter 'PDF' zeigt das archivierte Belegbild mit "
+             "Seitenblätterung, Zoom (auch Strg +/− und 'Seitenbreite') und "
+             "Mausrad-Scrollen. Der Reiter 'XML' zeigt die E-Rechnungs-XML "
+             "formatiert mit farbiger Hervorhebung und Suchfunktion (Enter "
+             "sucht weiter). Die Ansicht ist rein lesend; über 'Extern "
+             "öffnen' geben Sie die PDF bei Bedarf an ein Standardprogramm "
+             "weiter."),
             ("Übersicht, Duplikate und Löschen",
              "Über den Button 'Übersicht' sehen Sie alle importierten "
              "Rechnungen aus der Archiv-Indexdatei. Mit Strg oder Umschalt "
@@ -1011,7 +1030,7 @@ class DocuFeRDApp(tk.Tk):
             msg += f", {skipped} bereits vorhanden (übersprungen)"
         if fails:
             msg += f", {fails} übersprungen"
-        self.status.config(text=msg + "  -  Doppelklick auf eine Zeile öffnet die archivierte PDF.")
+        self.status.config(text=msg + "  -  Doppelklick auf eine Zeile öffnet die Rechnungsansicht.")
         self._set_busy(False)
 
     def _update_stats(self):
@@ -1120,14 +1139,19 @@ class DocuFeRDApp(tk.Tk):
                 f"({self.archive_root}).")
             return
 
-        def open_row(row: dict):
+        def open_row(row: dict, extern: bool = False):
             candidates = [
                 Path(row["Archivdatei"]) if row.get("Archivdatei") else None,
                 Path(row["Originaldatei"]) if row.get("Originaldatei") else None,
             ]
+            xml_path = (Path(row["XML-Datei"])
+                        if row.get("XML-Datei") else None)
             for path in candidates:
                 if path and path.exists():
-                    self._open_path(path)
+                    if extern:
+                        self._open_path(path)
+                    else:
+                        self.open_viewer(path, xml_path)
                     return
             messagebox.showwarning(
                 APP_NAME,
@@ -1137,8 +1161,20 @@ class DocuFeRDApp(tk.Tk):
         ArchiveOverview(self, rows, open_row)
 
     def open_pdf(self, path: Path):
-        if path and Path(path).exists():
-            self._open_path(path)
+        """Öffnet die archivierte PDF in der integrierten Rechnungsansicht."""
+        self.open_viewer(path)
+
+    def open_viewer(self, pdf_path: Path | None, xml_path: Path | None = None):
+        """Integrierte Rechnungsansicht (PDF + XML) ohne externes Programm."""
+        pdf_path = Path(pdf_path) if pdf_path else None
+        if pdf_path and pdf_path.exists():
+            open_invoice_viewer(self, self.P, pdf_path, xml_path,
+                                on_extern_open=self._open_path)
+        else:
+            messagebox.showwarning(
+                APP_NAME,
+                "Die Datei wurde nicht gefunden und wurde evtl. verschoben "
+                "oder gelöscht.")
 
     @staticmethod
     def _open_path(path: Path):
